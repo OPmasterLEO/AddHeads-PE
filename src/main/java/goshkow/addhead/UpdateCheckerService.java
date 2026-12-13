@@ -57,6 +57,7 @@ public final class UpdateCheckerService {
     private final HttpClient httpClient;
     private final ConcurrentHashMap<UUID, String> pendingDownloads = new ConcurrentHashMap<>();
     private final Object lifecycleLock = new Object();
+    private final Object downloadLock = new Object();
     private final AtomicBoolean checkRunning = new AtomicBoolean(false);
     private final AtomicInteger generation = new AtomicInteger(0);
     private volatile Schedulers.Handle task;
@@ -102,6 +103,8 @@ public final class UpdateCheckerService {
     public void checkSafely() {
         try {
             checkNow();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
         } catch (Exception exception) {
             plugin.getLogger().warning("Update check failed: " + exception.getMessage());
         }
@@ -235,6 +238,9 @@ public final class UpdateCheckerService {
                         .append(Component.newline())
                         .append(Component.text("Restart the server to apply the update.", NamedTextColor.GRAY))
                         .build());
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                reply(sender, Component.text("Update download was interrupted.", NamedTextColor.GRAY));
             } catch (Exception exception) {
                 plugin.getLogger().warning("Update download failed: " + exception.getMessage());
                 reply(sender, Component.text("Failed to download the update: " + exception.getMessage(), NamedTextColor.GRAY));
@@ -500,15 +506,22 @@ public final class UpdateCheckerService {
             throw new IOException("HTTP " + response.statusCode());
         }
 
-        Path temp = updateFolder.toPath().resolve(fileName + ".part");
-        try (InputStream inputStream = response.body(); OutputStream outputStream = Files.newOutputStream(temp)) {
-            inputStream.transferTo(outputStream);
-        }
-
+        Path temp = Files.createTempFile(updateFolder.toPath(), fileName + ".", ".part");
         try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException exception) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream inputStream = response.body(); OutputStream outputStream = Files.newOutputStream(temp)) {
+                inputStream.transferTo(outputStream);
+            }
+
+            synchronized (downloadLock) {
+                try {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException exception) {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (IOException | RuntimeException exception) {
+            Files.deleteIfExists(temp);
+            throw exception;
         }
 
         return target;

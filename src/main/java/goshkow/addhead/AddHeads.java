@@ -36,29 +36,33 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class AddHeads extends JavaPlugin {
 
-    private SkinService skinService;
-    private HeadPlaceholderExpansion placeholderExpansion;
-    private PlayerPreferenceService preferenceService;
-    private LanguageManager languageManager;
-    private SettingsSessionService settingsSessionService;
-    private SettingsMenu settingsMenu;
-    private UpdateCheckerService updateCheckerService;
-    private AddHeadsApiProvider apiProvider;
-    private PacketEventsTabViewHook packetEventsTabViewHook;
-    private TabApiBridge tabApiBridge;
+    private volatile SkinService skinService;
+    private volatile HeadPlaceholderExpansion placeholderExpansion;
+    private volatile PlayerPreferenceService preferenceService;
+    private volatile LanguageManager languageManager;
+    private volatile SettingsSessionService settingsSessionService;
+    private volatile SettingsMenu settingsMenu;
+    private volatile UpdateCheckerService updateCheckerService;
+    private volatile AddHeadsApiProvider apiProvider;
+    private volatile PacketEventsTabViewHook packetEventsTabViewHook;
+    private volatile TabApiBridge tabApiBridge;
     private final ConcurrentMap<UUID, Component> tabBaseNames = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Component> tabRenderedNames = new ConcurrentHashMap<>();
     private final Object configLock = new Object();
     private final Object configIoLock = new Object();
+    private final Object tabConfigIoLock = new Object();
+    private final Object tabBridgeLock = new Object();
     private final AtomicBoolean configSaveScheduled = new AtomicBoolean(false);
     private final AtomicBoolean configDirty = new AtomicBoolean(false);
     private final AtomicBoolean reloadRunning = new AtomicBoolean(false);
+    private volatile boolean disabling = false;
     private volatile ConfigSnapshot configSnapshot = ConfigSnapshot.defaults();
-    private NamespacedKey tabBaseNameKey;
-    private NamespacedKey tabRenderedNameKey;
+    private volatile NamespacedKey tabBaseNameKey;
+    private volatile NamespacedKey tabRenderedNameKey;
 
     @Override
     public void onEnable() {
+        disabling = false;
         saveDefaultConfig();
         refreshConfigDefaults();
         refreshConfigSnapshot();
@@ -123,31 +127,40 @@ public final class AddHeads extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (skinService != null) {
-            skinService.stop();
-            skinService.clear();
+        disabling = true;
+        SkinService skins = skinService;
+        if (skins != null) {
+            skins.stop();
+            skins.clear();
         }
-        if (updateCheckerService != null) {
-            updateCheckerService.stop();
+        UpdateCheckerService updater = updateCheckerService;
+        if (updater != null) {
+            updater.stop();
         }
-        if (packetEventsTabViewHook != null) {
-            packetEventsTabViewHook.stop();
-            packetEventsTabViewHook = null;
+        PacketEventsTabViewHook hook = packetEventsTabViewHook;
+        packetEventsTabViewHook = null;
+        if (hook != null) {
+            hook.stop();
         }
-        if (tabApiBridge != null) {
-            tabApiBridge.stop();
+        synchronized (tabBridgeLock) {
+            TabApiBridge bridge = tabApiBridge;
             tabApiBridge = null;
+            if (bridge != null) {
+                bridge.stop();
+            }
         }
         restoreAllTabListNames();
         Schedulers.cancelAll(this);
         if (configDirty.get()) {
             flushConfigToDisk();
         }
-        if (preferenceService != null) {
-            preferenceService.save();
+        PlayerPreferenceService prefs = preferenceService;
+        if (prefs != null) {
+            prefs.save();
         }
-        if (apiProvider != null) {
-            getServer().getServicesManager().unregister(AddHeadsProvider.class, apiProvider);
+        AddHeadsApiProvider provider = apiProvider;
+        if (provider != null) {
+            getServer().getServicesManager().unregister(AddHeadsProvider.class, provider);
         }
         tabBaseNames.clear();
         tabRenderedNames.clear();
@@ -158,18 +171,23 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public void reloadPlugin(Runnable onComplete) {
+        if (disabling || !isEnabled()) {
+            return;
+        }
         if (!reloadRunning.compareAndSet(false, true)) {
             if (onComplete != null) {
                 onComplete.run();
             }
             return;
         }
-        restoreAllTabListNames();
-        tabBaseNames.clear();
-        tabRenderedNames.clear();
+        restoreAllTabListNames(true);
 
         Schedulers.runAsync(this, () -> {
             try {
+                if (disabling || !isEnabled()) {
+                    reloadRunning.set(false);
+                    return;
+                }
                 if (configDirty.get()) {
                     flushConfigToDisk();
                 }
@@ -200,19 +218,30 @@ public final class AddHeads extends JavaPlugin {
                     refreshConfigSnapshotLocked();
                 }
 
-                if (preferenceService != null) {
-                    preferenceService.load();
+                PlayerPreferenceService prefs = preferenceService;
+                if (prefs != null) {
+                    prefs.load();
                 }
-                if (languageManager != null) {
-                    languageManager.reload(getLanguageFile());
+                LanguageManager languages = languageManager;
+                if (languages != null) {
+                    languages.reload(getLanguageFile());
                 }
                 boolean tabReloadNeeded = synchronizeTabPluginConfig();
 
+                if (disabling || !isEnabled()) {
+                    reloadRunning.set(false);
+                    return;
+                }
+
                 Schedulers.runGlobal(this, () -> {
                     try {
+                        if (disabling || !isEnabled()) {
+                            return;
+                        }
                         restartSkinService();
-                        if (updateCheckerService != null) {
-                            updateCheckerService.restart();
+                        UpdateCheckerService updater = updateCheckerService;
+                        if (updater != null) {
+                            updater.restart();
                         }
                         if (tabApiBridge == null) {
                             startTabApiBridge();
@@ -222,7 +251,7 @@ public final class AddHeads extends JavaPlugin {
                         }
                         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
                             Schedulers.runFor(this, player, () -> {
-                                if (!player.isOnline()) {
+                                if (disabling || !player.isOnline()) {
                                     return;
                                 }
                                 captureTabBaseName(player);
@@ -233,7 +262,7 @@ public final class AddHeads extends JavaPlugin {
                         Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent());
                     } finally {
                         reloadRunning.set(false);
-                        if (onComplete != null) {
+                        if (!disabling && onComplete != null) {
                             onComplete.run();
                         }
                     }
@@ -506,8 +535,9 @@ public final class AddHeads extends JavaPlugin {
         if (playerId != null) {
             tabBaseNames.remove(playerId);
             tabRenderedNames.remove(playerId);
-            if (packetEventsTabViewHook != null) {
-                packetEventsTabViewHook.forgetPlayer(playerId);
+            PacketEventsTabViewHook hook = packetEventsTabViewHook;
+            if (hook != null) {
+                hook.forgetPlayer(playerId);
             }
         }
     }
@@ -520,12 +550,14 @@ public final class AddHeads extends JavaPlugin {
             Schedulers.runFor(this, player, () -> refreshTabListName(player));
             return;
         }
-        if (tabApiBridge != null && tabApiBridge.isManagingTabFormatting()) {
-            tabApiBridge.refreshTarget(player);
+        TabApiBridge bridge = tabApiBridge;
+        if (bridge != null && bridge.isManagingTabFormatting()) {
+            bridge.refreshTarget(player);
             return;
         }
-        if (isPerViewerTabRenderingEnabled()) {
-            packetEventsTabViewHook.refreshEntryForAllViewers(player);
+        PacketEventsTabViewHook hook = packetEventsTabViewHook;
+        if (hook != null) {
+            hook.refreshEntryForAllViewers(player);
             return;
         }
         Component base = tabBaseNames.computeIfAbsent(player.getUniqueId(), ignored -> {
@@ -579,12 +611,14 @@ public final class AddHeads extends JavaPlugin {
         if (viewer == null) {
             return;
         }
-        if (tabApiBridge != null && tabApiBridge.isManagingTabFormatting()) {
-            tabApiBridge.refreshViewer(viewer);
+        TabApiBridge bridge = tabApiBridge;
+        if (bridge != null && bridge.isManagingTabFormatting()) {
+            bridge.refreshViewer(viewer);
             return;
         }
-        if (isPerViewerTabRenderingEnabled()) {
-            packetEventsTabViewHook.refreshViewer(viewer);
+        PacketEventsTabViewHook hook = packetEventsTabViewHook;
+        if (hook != null) {
+            hook.refreshViewer(viewer);
             return;
         }
         refreshTabListName(viewer);
@@ -602,51 +636,66 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public void refreshAllTabListNames() {
-        if (tabApiBridge != null && tabApiBridge.isManagingTabFormatting()) {
-            tabApiBridge.refreshAll();
+        TabApiBridge bridge = tabApiBridge;
+        if (bridge != null && bridge.isManagingTabFormatting()) {
+            bridge.refreshAll();
             return;
         }
-        if (isPerViewerTabRenderingEnabled()) {
-            packetEventsTabViewHook.refreshAllViewers();
+        PacketEventsTabViewHook hook = packetEventsTabViewHook;
+        if (hook != null) {
+            hook.refreshAllViewers();
             return;
         }
         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-            // Each player-list name is written on the thread that owns the entity.
             Schedulers.runFor(this, player, () -> refreshTabListName(player));
         }
     }
 
     public void restoreAllTabListNames() {
+        restoreAllTabListNames(false);
+    }
+
+    private void restoreAllTabListNames(boolean clearCacheAfterRestore) {
         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
             if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
-                if (isEnabled()) {
-                    Schedulers.runFor(this, player, () -> restoreTabListName(player));
+                if (!disabling && isEnabled()) {
+                    Schedulers.runFor(this, player, () -> restoreTabListName(player, clearCacheAfterRestore));
                 }
                 continue;
             }
-            restoreTabListName(player);
+            restoreTabListName(player, clearCacheAfterRestore);
         }
     }
 
     public void restoreTabListName(org.bukkit.entity.Player player) {
+        restoreTabListName(player, false);
+    }
+
+    private void restoreTabListName(org.bukkit.entity.Player player, boolean clearBaseCache) {
         if (player == null) {
             return;
         }
         if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
-            if (isEnabled()) {
-                Schedulers.runFor(this, player, () -> restoreTabListName(player));
+            if (!disabling && isEnabled()) {
+                Schedulers.runFor(this, player, () -> restoreTabListName(player, clearBaseCache));
             }
             return;
         }
-        if (tabApiBridge != null && tabApiBridge.isManagingTabFormatting()) {
-            tabApiBridge.clearTarget(player);
+        TabApiBridge bridge = tabApiBridge;
+        if (bridge != null && bridge.isManagingTabFormatting()) {
+            bridge.clearTarget(player);
         }
-        Component base = tabBaseNames.computeIfAbsent(player.getUniqueId(), ignored -> {
+        UUID playerId = player.getUniqueId();
+        Component base = clearBaseCache ? tabBaseNames.remove(playerId) : tabBaseNames.get(playerId);
+        if (base == null) {
             Component stored = readStoredTabBaseName(player);
-            return stored != null ? stored : currentTabBaseName(player);
-        });
+            base = stored != null ? stored : currentTabBaseName(player);
+            if (!clearBaseCache) {
+                tabBaseNames.put(playerId, base);
+            }
+        }
         player.playerListName(base);
-        tabRenderedNames.remove(player.getUniqueId());
+        tabRenderedNames.remove(playerId);
         clearStoredTabRenderedName(player);
     }
 
@@ -677,11 +726,13 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public boolean isTabApiCompatibilityEnabled() {
-        return tabApiBridge != null && tabApiBridge.isAvailable();
+        TabApiBridge bridge = tabApiBridge;
+        return bridge != null && bridge.isAvailable();
     }
 
     public boolean isTabFormattingCompatibilityEnabled() {
-        return tabApiBridge != null && tabApiBridge.isManagingTabFormatting();
+        TabApiBridge bridge = tabApiBridge;
+        return bridge != null && bridge.isManagingTabFormatting();
     }
 
     private File getTabConfigFile() {
@@ -689,32 +740,46 @@ public final class AddHeads extends JavaPlugin {
     }
 
     private void startTabApiBridge() {
-        if (!isTabFeatureEnabled()) {
-            if (tabApiBridge != null) {
-                tabApiBridge.stop();
-                tabApiBridge = null;
+        synchronized (tabBridgeLock) {
+            if (disabling) {
+                return;
             }
-            return;
+            if (!isTabFeatureEnabled()) {
+                TabApiBridge existing = tabApiBridge;
+                tabApiBridge = null;
+                if (existing != null) {
+                    existing.stop();
+                }
+                return;
+            }
+            if (tabApiBridge != null) {
+                return;
+            }
+
+            TabApiBridge bridge = new TabApiBridge(this);
+            if (bridge.start()) {
+                tabApiBridge = bridge;
+                return;
+            }
         }
 
-        TabApiBridge bridge = new TabApiBridge(this);
-        if (bridge.start()) {
-            tabApiBridge = bridge;
-            return;
-        }
-
-        tabApiBridge = null;
         if (!isTabPluginPresent()) {
             return;
         }
 
         Schedulers.runGlobalLater(this, () -> {
-            if (tabApiBridge != null || !isTabPluginPresent()) {
-                return;
+            boolean started = false;
+            synchronized (tabBridgeLock) {
+                if (disabling || !isEnabled() || tabApiBridge != null || !isTabPluginPresent() || !isTabFeatureEnabled()) {
+                    return;
+                }
+                TabApiBridge delayedBridge = new TabApiBridge(this);
+                if (delayedBridge.start()) {
+                    tabApiBridge = delayedBridge;
+                    started = true;
+                }
             }
-            TabApiBridge delayedBridge = new TabApiBridge(this);
-            if (delayedBridge.start()) {
-                tabApiBridge = delayedBridge;
+            if (started) {
                 refreshAllTabListNames();
             }
         }, 40L);
@@ -733,13 +798,15 @@ public final class AddHeads extends JavaPlugin {
             return false;
         }
 
-        File tabConfigFile = getTabConfigFile();
-        if (!tabConfigFile.isFile()) {
-            return true;
-        }
+        synchronized (tabConfigIoLock) {
+            File tabConfigFile = getTabConfigFile();
+            if (!tabConfigFile.isFile()) {
+                return true;
+            }
 
-        YamlConfiguration tabConfig = YamlConfiguration.loadConfiguration(tabConfigFile);
-        return tabConfig.getBoolean("tablist-name-formatting.enabled", true);
+            YamlConfiguration tabConfig = YamlConfiguration.loadConfiguration(tabConfigFile);
+            return tabConfig.getBoolean("tablist-name-formatting.enabled", true);
+        }
     }
 
     public boolean synchronizeTabPluginConfig() {
@@ -747,39 +814,37 @@ public final class AddHeads extends JavaPlugin {
             return false;
         }
 
-        File tabConfigFile = getTabConfigFile();
-        if (!tabConfigFile.isFile()) {
-            return false;
-        }
+        synchronized (tabConfigIoLock) {
+            File tabConfigFile = getTabConfigFile();
+            if (!tabConfigFile.isFile()) {
+                return false;
+            }
 
-        YamlConfiguration tabConfig = YamlConfiguration.loadConfiguration(tabConfigFile);
-        boolean changed = false;
+            YamlConfiguration tabConfig = YamlConfiguration.loadConfiguration(tabConfigFile);
+            boolean changed = false;
 
-        // AddHeads heads are rendered with TAB's own syntax (<head:UUID>,
-        // <head_texture:HASH>), which both of TAB's parsers understand, so the
-        // plugin no longer forces components.minimessage-support to false. The
-        // server owner's TAB parser mode is left exactly as configured. See #6.
-        if (!tabConfig.getBoolean("components.minimessage-support", true)) {
-            getLogger().info("TAB MiniMessage support is disabled in TAB's config.yml; AddHeads works with both of TAB's parsers and leaves that setting untouched.");
-        }
+            if (!tabConfig.getBoolean("components.minimessage-support", true)) {
+                getLogger().info("TAB MiniMessage support is disabled in TAB's config.yml; AddHeads works with both of TAB's parsers and leaves that setting untouched.");
+            }
 
-        boolean disableShadowForHeads = !isTabHeadShadowEnabled();
-        if (tabConfig.getBoolean("components.disable-shadow-for-heads", false) != disableShadowForHeads) {
-            tabConfig.set("components.disable-shadow-for-heads", disableShadowForHeads);
-            changed = true;
-        }
+            boolean disableShadowForHeads = !isTabHeadShadowEnabled();
+            if (tabConfig.getBoolean("components.disable-shadow-for-heads", false) != disableShadowForHeads) {
+                tabConfig.set("components.disable-shadow-for-heads", disableShadowForHeads);
+                changed = true;
+            }
 
-        if (!changed) {
-            return false;
-        }
+            if (!changed) {
+                return false;
+            }
 
-        try {
-            tabConfig.save(tabConfigFile);
-            getLogger().info("Synchronized TAB component settings for AddHeads.");
-            return true;
-        } catch (IOException exception) {
-            getLogger().warning("Failed to update TAB config for AddHeads compatibility: " + exception.getMessage());
-            return false;
+            try {
+                tabConfig.save(tabConfigFile);
+                getLogger().info("Synchronized TAB component settings for AddHeads.");
+                return true;
+            } catch (IOException exception) {
+                getLogger().warning("Failed to update TAB config for AddHeads compatibility: " + exception.getMessage());
+                return false;
+            }
         }
     }
 
@@ -1018,13 +1083,15 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public void fireSkinResolvedEvent(UUID playerId, String playerName, Utils.TextureData textureData) {
-        if (playerId == null || textureData == null || textureData.value() == null || textureData.value().isBlank()) {
+        if (disabling || !isEnabled() || playerId == null || textureData == null || textureData.value() == null || textureData.value().isBlank()) {
             return;
         }
         SkinTexture texture = new SkinTexture(textureData.value(), textureData.signature());
-        Schedulers.runGlobal(this, () ->
-                Bukkit.getPluginManager().callEvent(new AddHeadsSkinResolvedEvent(playerId, playerName, texture))
-        );
+        Schedulers.runGlobal(this, () -> {
+            if (!disabling && isEnabled()) {
+                Bukkit.getPluginManager().callEvent(new AddHeadsSkinResolvedEvent(playerId, playerName, texture));
+            }
+        });
     }
 
     private String prefix() {

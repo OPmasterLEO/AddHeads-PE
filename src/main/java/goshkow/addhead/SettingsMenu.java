@@ -58,6 +58,9 @@ public final class SettingsMenu {
     }
 
     public void reopenLater(Player player) {
+        if (player == null) {
+            return;
+        }
         Schedulers.runFor(plugin, player, () -> {
             if (player.isOnline()) {
                 open(player);
@@ -153,6 +156,9 @@ public final class SettingsMenu {
     }
 
     public void handleChatInput(Player player, String rawInput) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
         SettingsSessionService.PendingInput pending = sessions.consume(player.getUniqueId());
         if (pending == null) {
             return;
@@ -445,6 +451,13 @@ public final class SettingsMenu {
     }
 
     private void playMenuSound(Player player) {
-        player.playSound(player.getEyeLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, org.bukkit.SoundCategory.MASTER, 0.35f, 1.2f);
+        if (player == null) {
+            return;
+        }
+        Schedulers.runForIfNeeded(plugin, player, () -> {
+            if (player.isOnline()) {
+                player.playSound(player.getEyeLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, org.bukkit.SoundCategory.MASTER, 0.35f, 1.2f);
+            }
+        });
     }
 }

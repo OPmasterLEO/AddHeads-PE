@@ -30,69 +30,77 @@ public final class TabApiBridge {
             .build();
 
     private final AddHeads plugin;
-    private Plugin tabPlugin;
-    private ClassLoader classLoader;
-    private Object tabApi;
-    private Object eventBus;
-    private Object placeholderManager;
-    private Class<?> eventHandlerClass;
-    private Object relationalPlaceholder;
-    private Object playerLoadHandler;
-    private Object tabLoadHandler;
+    private final Object lifecycleLock = new Object();
+    private volatile Plugin tabPlugin;
+    private volatile ClassLoader classLoader;
+    private volatile Object tabApi;
+    private volatile Object eventBus;
+    private volatile Object placeholderManager;
+    private volatile Class<?> eventHandlerClass;
+    private volatile Object relationalPlaceholder;
+    private volatile Object playerLoadHandler;
+    private volatile Object tabLoadHandler;
 
     public TabApiBridge(AddHeads plugin) {
         this.plugin = plugin;
     }
 
     public boolean start() {
-        tabPlugin = Bukkit.getPluginManager().getPlugin("TAB");
-        if (tabPlugin == null) {
-            return false;
-        }
-
-        try {
-            classLoader = tabPlugin.getClass().getClassLoader();
-            Class<?> tabApiClass = Class.forName("me.neznamy.tab.api.TabAPI", true, classLoader);
-            tabApi = tabApiClass.getMethod("getInstance").invoke(null);
-            if (tabApi == null) {
+        synchronized (lifecycleLock) {
+            if (tabApi != null) {
+                return true;
+            }
+            tabPlugin = Bukkit.getPluginManager().getPlugin("TAB");
+            if (tabPlugin == null) {
                 return false;
             }
 
-            eventBus = invoke(tabApi, "getEventBus");
-            placeholderManager = invoke(tabApi, "getPlaceholderManager");
-            eventHandlerClass = Class.forName("me.neznamy.tab.api.event.EventHandler", true, classLoader);
+            try {
+                classLoader = tabPlugin.getClass().getClassLoader();
+                Class<?> tabApiClass = Class.forName("me.neznamy.tab.api.TabAPI", true, classLoader);
+                tabApi = tabApiClass.getMethod("getInstance").invoke(null);
+                if (tabApi == null) {
+                    return false;
+                }
 
-            if (!registerRelationalPlaceholder()) {
+                eventBus = invoke(tabApi, "getEventBus");
+                placeholderManager = invoke(tabApi, "getPlaceholderManager");
+                eventHandlerClass = Class.forName("me.neznamy.tab.api.event.EventHandler", true, classLoader);
+
+                if (!registerRelationalPlaceholder()) {
+                    stop();
+                    return false;
+                }
+
+                registerHandlers();
+                Schedulers.runGlobal(plugin, this::refreshAll);
+                Schedulers.runGlobalLater(plugin, this::refreshAll, 40L);
+                plugin.getLogger().info("TAB detected. Direct TAB API tablist compatibility is enabled.");
+                return true;
+            } catch (ReflectiveOperationException | RuntimeException exception) {
+                plugin.getLogger().warning("Failed to initialize TAB API compatibility: " + exception.getMessage());
                 stop();
                 return false;
             }
-
-            registerHandlers();
-            Schedulers.runGlobal(plugin, this::refreshAll);
-            Schedulers.runGlobalLater(plugin, this::refreshAll, 40L);
-            plugin.getLogger().info("TAB detected. Direct TAB API tablist compatibility is enabled.");
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            plugin.getLogger().warning("Failed to initialize TAB API compatibility: " + exception.getMessage());
-            stop();
-            return false;
         }
     }
 
     public void stop() {
-        clearAll();
-        unregister(playerLoadHandler);
-        unregister(tabLoadHandler);
-        unregisterPlaceholder();
-        playerLoadHandler = null;
-        tabLoadHandler = null;
-        relationalPlaceholder = null;
-        eventHandlerClass = null;
-        placeholderManager = null;
-        eventBus = null;
-        tabApi = null;
-        classLoader = null;
-        tabPlugin = null;
+        synchronized (lifecycleLock) {
+            clearAll();
+            unregister(playerLoadHandler);
+            unregister(tabLoadHandler);
+            unregisterPlaceholder();
+            playerLoadHandler = null;
+            tabLoadHandler = null;
+            relationalPlaceholder = null;
+            eventHandlerClass = null;
+            placeholderManager = null;
+            eventBus = null;
+            tabApi = null;
+            classLoader = null;
+            tabPlugin = null;
+        }
     }
 
     public boolean isAvailable() {
@@ -100,7 +108,8 @@ public final class TabApiBridge {
     }
 
     public boolean isManagingTabFormatting() {
-        return isAvailable() && invoke(tabApi, "getTabListFormatManager") != null;
+        Object api = tabApi;
+        return api != null && invoke(api, "getTabListFormatManager") != null;
     }
 
     public Component resolveBaseComponent(UUID playerId, String playerName) {
@@ -296,11 +305,14 @@ public final class TabApiBridge {
 
     private void handlePlayerLoad(Object event) {
         UUID playerId = resolveEventPlayerId(event);
-        if (playerId == null) {
+        if (playerId == null || tabApi == null) {
             return;
         }
 
         Schedulers.runGlobal(plugin, () -> {
+            if (tabApi == null) {
+                return;
+            }
             Player player = Bukkit.getPlayer(playerId);
             if (player == null) {
                 return;
@@ -312,10 +324,19 @@ public final class TabApiBridge {
     }
 
     private void handleTabLoad() {
+        if (tabApi == null) {
+            return;
+        }
         Schedulers.runGlobal(plugin, () -> {
-            placeholderManager = invoke(tabApi, "getPlaceholderManager");
-            unregisterPlaceholder();
-            registerRelationalPlaceholder();
+            synchronized (lifecycleLock) {
+                Object api = tabApi;
+                if (api == null) {
+                    return;
+                }
+                placeholderManager = invoke(api, "getPlaceholderManager");
+                unregisterPlaceholder();
+                registerRelationalPlaceholder();
+            }
             for (Player player : Bukkit.getOnlinePlayers()) {
                 plugin.forgetTabBaseName(player.getUniqueId());
             }
@@ -334,11 +355,12 @@ public final class TabApiBridge {
     }
 
     private Object[] getOnlineTabPlayers() {
-        if (tabApi == null) {
+        Object api = tabApi;
+        if (api == null) {
             return new Object[0];
         }
 
-        Object players = invoke(tabApi, "getOnlinePlayers");
+        Object players = invoke(api, "getOnlinePlayers");
         if (players instanceof Object[] array) {
             return array;
         }
@@ -346,16 +368,17 @@ public final class TabApiBridge {
     }
 
     private Object getTabPlayer(UUID playerId, String playerName) {
-        if (tabApi == null) {
+        Object api = tabApi;
+        if (api == null) {
             return null;
         }
 
         Object tabPlayer = null;
         if (playerId != null) {
-            tabPlayer = invoke(tabApi, "getPlayer", UUID.class, playerId);
+            tabPlayer = invoke(api, "getPlayer", UUID.class, playerId);
         }
         if (tabPlayer == null && playerName != null && !playerName.isBlank()) {
-            tabPlayer = invoke(tabApi, "getPlayer", String.class, playerName);
+            tabPlayer = invoke(api, "getPlayer", String.class, playerName);
         }
         return tabPlayer;
     }
@@ -431,23 +454,23 @@ public final class TabApiBridge {
     }
 
     private void updateRelationalPlaceholder(Object viewerTabPlayer, Object targetTabPlayer) {
-        if (relationalPlaceholder == null || viewerTabPlayer == null || targetTabPlayer == null) {
+        Object placeholder = relationalPlaceholder;
+        if (placeholder == null || viewerTabPlayer == null || targetTabPlayer == null) {
             return;
         }
 
         try {
-            for (Method method : relationalPlaceholder.getClass().getMethods()) {
+            for (Method method : placeholder.getClass().getMethods()) {
                 if ("update".equals(method.getName()) && method.getParameterCount() == 2) {
-                    method.invoke(relationalPlaceholder, viewerTabPlayer, targetTabPlayer);
+                    method.invoke(placeholder, viewerTabPlayer, targetTabPlayer);
                     return;
                 }
                 if ("updateValue".equals(method.getName()) && method.getParameterCount() == 3) {
-                    method.invoke(relationalPlaceholder, viewerTabPlayer, targetTabPlayer, buildHeadValue(viewerTabPlayer, targetTabPlayer));
+                    method.invoke(placeholder, viewerTabPlayer, targetTabPlayer, buildHeadValue(viewerTabPlayer, targetTabPlayer));
                     return;
                 }
             }
         } catch (ReflectiveOperationException ignored) {
-            // Manual update is best-effort. Periodic refresh still keeps the placeholder alive.
         }
     }
 

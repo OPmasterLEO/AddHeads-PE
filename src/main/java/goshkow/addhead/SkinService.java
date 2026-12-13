@@ -20,11 +20,11 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -38,31 +38,40 @@ public final class SkinService {
 
     private final AddHeads plugin;
     private final ConcurrentMap<UUID, Utils.TextureData> cache = new ConcurrentHashMap<>();
-    private final ConcurrentMap<UUID, CompletableFuture<Utils.TextureData>> pendingMojangLookups = new ConcurrentHashMap<>();
+    private final Set<UUID> pendingMojangLookups = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> pendingPaperLookups = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean refreshCycleRunning = new AtomicBoolean(false);
+    private final Object lifecycleLock = new Object();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5L))
             .build();
-    private Schedulers.Handle refreshTask = Schedulers.Handle.NONE;
+    private volatile Schedulers.Handle refreshTask = Schedulers.Handle.NONE;
+    private volatile boolean stopped = false;
 
     public SkinService(AddHeads plugin) {
         this.plugin = plugin;
     }
 
     public void start(long refreshTicks) {
-        stop();
-        if (refreshTicks > 0L) {
-            // Skin resolution blocks on SkinsRestorer/Mojang HTTPS lookups, so
-            // the refresh cycle must run off the ticking threads. Global work
-            // (tab list names) is dispatched back inside refreshOnlinePlayers().
-            refreshTask = Schedulers.runAsyncTimer(plugin, this::refreshOnlinePlayers, refreshTicks, refreshTicks);
+        synchronized (lifecycleLock) {
+            stop();
+            stopped = false;
+            if (refreshTicks > 0L) {
+                refreshTask = Schedulers.runAsyncTimer(plugin, this::refreshOnlinePlayers, refreshTicks, refreshTicks);
+            }
+            Schedulers.runAsync(plugin, this::refreshOnlinePlayers);
         }
-        Schedulers.runAsync(plugin, this::refreshOnlinePlayers);
     }
 
     public void stop() {
-        refreshTask.cancel();
-        refreshTask = Schedulers.Handle.NONE;
+        synchronized (lifecycleLock) {
+            stopped = true;
+            Schedulers.Handle handle = refreshTask;
+            refreshTask = Schedulers.Handle.NONE;
+            handle.cancel();
+            pendingMojangLookups.clear();
+            pendingPaperLookups.clear();
+        }
     }
 
     public void clear() {
@@ -111,20 +120,22 @@ public final class SkinService {
     }
 
     public void refreshOnlinePlayers() {
-        // Guard against overlapping cycles while a previous run is still
-        // resolving skins (e.g. during a slow Mojang lookup).
-        if (!refreshCycleRunning.compareAndSet(false, true)) {
+        if (stopped || !refreshCycleRunning.compareAndSet(false, true)) {
             return;
         }
         try {
             for (Player player : Bukkit.getOnlinePlayers()) {
-                // Already async: resolve inline instead of queueing another task.
+                if (stopped) {
+                    return;
+                }
                 refreshNow(player.getUniqueId(), player.getName());
             }
         } finally {
             refreshCycleRunning.set(false);
         }
-        Schedulers.runGlobal(plugin, plugin::refreshAllTabListNames);
+        if (!stopped) {
+            Schedulers.runGlobal(plugin, plugin::refreshAllTabListNames);
+        }
     }
 
     public Utils.TextureData getTexture(UUID playerId, String playerName) {
@@ -160,34 +171,50 @@ public final class SkinService {
     }
 
     private void triggerMojangLookup(UUID playerId, String playerName) {
-        if (playerId == null || playerName == null || playerName.isBlank()) {
+        if (stopped || playerId == null || playerName == null || playerName.isBlank()) {
             return;
         }
-        pendingMojangLookups.computeIfAbsent(playerId, ignored -> CompletableFuture
-                .supplyAsync(() -> fetchMojangTexture(playerName))
-                .whenComplete((textureData, throwable) -> {
-                    pendingMojangLookups.remove(playerId);
-                    if (throwable != null || textureData == null || textureData.value() == null || textureData.value().isBlank()) {
-                        return;
-                    }
-                    Utils.TextureData existing = cache.put(playerId, textureData);
-                    if (!Objects.equals(existing, textureData)) {
-                        notifySkinResolved(playerId, playerName, textureData);
-                    }
-                    notifyTabProfileUpdated(playerId);
-                }));
+        if (!pendingMojangLookups.add(playerId)) {
+            return;
+        }
+        Schedulers.runAsync(plugin, () -> {
+            try {
+                if (stopped) {
+                    return;
+                }
+                Utils.TextureData textureData = fetchMojangTexture(playerName);
+                if (stopped || textureData == null || textureData.value() == null || textureData.value().isBlank()) {
+                    return;
+                }
+                Utils.TextureData existing = cache.put(playerId, textureData);
+                if (!Objects.equals(existing, textureData)) {
+                    notifySkinResolved(playerId, playerName, textureData);
+                }
+                notifyTabProfileUpdated(playerId);
+            } finally {
+                pendingMojangLookups.remove(playerId);
+            }
+        });
     }
 
     private void triggerPaperProfileLookup(UUID playerId, String playerName) {
-        if (playerId == null || playerName == null || playerName.isBlank()) {
+        if (stopped || playerId == null || playerName == null || playerName.isBlank()) {
+            return;
+        }
+        if (!pendingPaperLookups.add(playerId)) {
             return;
         }
 
         Schedulers.runAsync(plugin, () -> {
             try {
+                if (stopped) {
+                    pendingPaperLookups.remove(playerId);
+                    return;
+                }
                 PlayerProfile profile = Bukkit.createProfileExact(playerId, playerName);
                 profile.update().whenComplete((updatedProfile, throwable) -> {
-                    if (throwable != null || updatedProfile == null) {
+                    pendingPaperLookups.remove(playerId);
+                    if (stopped || throwable != null || updatedProfile == null) {
                         return;
                     }
 
@@ -203,6 +230,7 @@ public final class SkinService {
                     notifyTabProfileUpdated(playerId);
                 });
             } catch (RuntimeException exception) {
+                pendingPaperLookups.remove(playerId);
                 plugin.getLogger().fine("Paper profile lookup failed for " + playerName + ": " + exception.getMessage());
             }
         });
@@ -268,7 +296,10 @@ public final class SkinService {
                     return new Utils.TextureData(value, signature);
                 }
             }
-        } catch (IOException | InterruptedException | RuntimeException exception) {
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            plugin.getLogger().fine("Mojang texture lookup interrupted for " + playerName + ": " + exception.getMessage());
+        } catch (IOException | RuntimeException exception) {
             plugin.getLogger().fine("Mojang texture lookup failed for " + playerName + ": " + exception.getMessage());
         }
         return null;
@@ -364,11 +395,13 @@ public final class SkinService {
     }
 
     private void notifyTabProfileUpdated(UUID playerId) {
+        if (stopped) {
+            return;
+        }
         Player player = Bukkit.getPlayer(playerId);
         if (player == null) {
             return;
         }
-        // Player-list writes must happen on the ticking thread that owns the player.
         Schedulers.runFor(plugin, player, () -> plugin.refreshTabListName(player));
     }
 

@@ -9,6 +9,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 
 import java.util.concurrent.TimeUnit;
@@ -83,11 +84,15 @@ public final class Schedulers {
         if (plugin == null || task == null) {
             return Handle.NONE;
         }
-        GlobalRegionScheduler scheduler = globalRegionScheduler();
-        if (scheduler != null) {
-            return wrap(scheduler.run(plugin, ignored -> task.run()));
+        try {
+            GlobalRegionScheduler scheduler = globalRegionScheduler();
+            if (scheduler != null) {
+                return wrap(scheduler.run(plugin, ignored -> task.run()));
+            }
+            return handle(Bukkit.getScheduler().runTask(plugin, task));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTask(plugin, task));
     }
 
     public static Handle runGlobalLater(Plugin plugin, Runnable task, long delayTicks) {
@@ -95,14 +100,18 @@ public final class Schedulers {
             return Handle.NONE;
         }
         long delay = Math.max(0L, delayTicks);
-        GlobalRegionScheduler scheduler = globalRegionScheduler();
-        if (scheduler != null) {
-            if (delay <= 0L) {
-                return wrap(scheduler.run(plugin, ignored -> task.run()));
+        try {
+            GlobalRegionScheduler scheduler = globalRegionScheduler();
+            if (scheduler != null) {
+                if (delay <= 0L) {
+                    return wrap(scheduler.run(plugin, ignored -> task.run()));
+                }
+                return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), delay));
             }
-            return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), delay));
+            return handle(Bukkit.getScheduler().runTaskLater(plugin, task, delay));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTaskLater(plugin, task, delay));
     }
 
     public static Handle runGlobalTimer(Plugin plugin, Runnable task, long delayTicks, long periodTicks) {
@@ -111,22 +120,30 @@ public final class Schedulers {
         }
         long delay = Math.max(1L, delayTicks);
         long period = Math.max(1L, periodTicks);
-        GlobalRegionScheduler scheduler = globalRegionScheduler();
-        if (scheduler != null) {
-            return wrap(scheduler.runAtFixedRate(plugin, ignored -> task.run(), delay, period));
+        try {
+            GlobalRegionScheduler scheduler = globalRegionScheduler();
+            if (scheduler != null) {
+                return wrap(scheduler.runAtFixedRate(plugin, ignored -> task.run(), delay, period));
+            }
+            return handle(Bukkit.getScheduler().runTaskTimer(plugin, task, Math.max(0L, delayTicks), period));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTaskTimer(plugin, task, Math.max(0L, delayTicks), period));
     }
 
     public static Handle runFor(Plugin plugin, Entity entity, Runnable task) {
         if (plugin == null || task == null) {
             return Handle.NONE;
         }
-        EntityScheduler scheduler = entityScheduler(entity);
-        if (scheduler != null) {
-            return wrap(scheduler.run(plugin, ignored -> task.run(), null));
+        try {
+            EntityScheduler scheduler = entityScheduler(entity);
+            if (scheduler != null) {
+                return wrap(scheduler.run(plugin, ignored -> task.run(), null));
+            }
+            return runGlobal(plugin, task);
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return runGlobal(plugin, task);
     }
 
     public static Handle runFor(Plugin plugin, CommandSender sender, Runnable task) {
@@ -152,25 +169,33 @@ public final class Schedulers {
             return Handle.NONE;
         }
         long delay = Math.max(0L, delayTicks);
-        EntityScheduler scheduler = entityScheduler(entity);
-        if (scheduler != null) {
-            if (delay <= 0L) {
-                return wrap(scheduler.run(plugin, ignored -> task.run(), null));
+        try {
+            EntityScheduler scheduler = entityScheduler(entity);
+            if (scheduler != null) {
+                if (delay <= 0L) {
+                    return wrap(scheduler.run(plugin, ignored -> task.run(), null));
+                }
+                return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), null, delay));
             }
-            return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), null, delay));
+            return runGlobalLater(plugin, task, delay);
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return runGlobalLater(plugin, task, delay);
     }
 
     public static Handle runAt(Plugin plugin, Location location, Runnable task) {
         if (plugin == null || task == null) {
             return Handle.NONE;
         }
-        RegionScheduler scheduler = regionScheduler();
-        if (scheduler != null && location != null && location.getWorld() != null) {
-            return wrap(scheduler.run(plugin, location, ignored -> task.run()));
+        try {
+            RegionScheduler scheduler = regionScheduler();
+            if (scheduler != null && location != null && location.getWorld() != null) {
+                return wrap(scheduler.run(plugin, location, ignored -> task.run()));
+            }
+            return runGlobal(plugin, task);
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return runGlobal(plugin, task);
     }
 
     public static Handle runAtLater(Plugin plugin, Location location, Runnable task, long delayTicks) {
@@ -178,25 +203,33 @@ public final class Schedulers {
             return Handle.NONE;
         }
         long delay = Math.max(0L, delayTicks);
-        RegionScheduler scheduler = regionScheduler();
-        if (scheduler != null && location != null && location.getWorld() != null) {
-            if (delay <= 0L) {
-                return wrap(scheduler.run(plugin, location, ignored -> task.run()));
+        try {
+            RegionScheduler scheduler = regionScheduler();
+            if (scheduler != null && location != null && location.getWorld() != null) {
+                if (delay <= 0L) {
+                    return wrap(scheduler.run(plugin, location, ignored -> task.run()));
+                }
+                return wrap(scheduler.runDelayed(plugin, location, ignored -> task.run(), delay));
             }
-            return wrap(scheduler.runDelayed(plugin, location, ignored -> task.run(), delay));
+            return runGlobalLater(plugin, task, delay);
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return runGlobalLater(plugin, task, delay);
     }
 
     public static Handle runAsync(Plugin plugin, Runnable task) {
         if (plugin == null || task == null) {
             return Handle.NONE;
         }
-        AsyncScheduler scheduler = asyncScheduler();
-        if (scheduler != null) {
-            return wrap(scheduler.runNow(plugin, ignored -> task.run()));
+        try {
+            AsyncScheduler scheduler = asyncScheduler();
+            if (scheduler != null) {
+                return wrap(scheduler.runNow(plugin, ignored -> task.run()));
+            }
+            return handle(Bukkit.getScheduler().runTaskAsynchronously(plugin, task));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTaskAsynchronously(plugin, task));
     }
 
     public static Handle runAsyncLater(Plugin plugin, Runnable task, long delayTicks) {
@@ -204,14 +237,18 @@ public final class Schedulers {
             return Handle.NONE;
         }
         long delay = Math.max(0L, delayTicks);
-        AsyncScheduler scheduler = asyncScheduler();
-        if (scheduler != null) {
-            if (delay <= 0L) {
-                return wrap(scheduler.runNow(plugin, ignored -> task.run()));
+        try {
+            AsyncScheduler scheduler = asyncScheduler();
+            if (scheduler != null) {
+                if (delay <= 0L) {
+                    return wrap(scheduler.runNow(plugin, ignored -> task.run()));
+                }
+                return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), toMillis(delay), TimeUnit.MILLISECONDS));
             }
-            return wrap(scheduler.runDelayed(plugin, ignored -> task.run(), toMillis(delay), TimeUnit.MILLISECONDS));
+            return handle(Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, task, delay));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, task, delay));
     }
 
     public static Handle runAsyncTimer(Plugin plugin, Runnable task, long delayTicks, long periodTicks) {
@@ -220,17 +257,21 @@ public final class Schedulers {
         }
         long delay = Math.max(0L, delayTicks);
         long period = Math.max(1L, periodTicks);
-        AsyncScheduler scheduler = asyncScheduler();
-        if (scheduler != null) {
-            return wrap(scheduler.runAtFixedRate(
-                    plugin,
-                    ignored -> task.run(),
-                    delay == 0L ? 0L : toMillis(delay),
-                    toMillis(period),
-                    TimeUnit.MILLISECONDS
-            ));
+        try {
+            AsyncScheduler scheduler = asyncScheduler();
+            if (scheduler != null) {
+                return wrap(scheduler.runAtFixedRate(
+                        plugin,
+                        ignored -> task.run(),
+                        delay == 0L ? 0L : toMillis(delay),
+                        toMillis(period),
+                        TimeUnit.MILLISECONDS
+                ));
+            }
+            return handle(Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, task, delay, period));
+        } catch (IllegalPluginAccessException ignored) {
+            return Handle.NONE;
         }
-        return handle(Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, task, delay, period));
     }
 
     public static void cancelAll(Plugin plugin) {

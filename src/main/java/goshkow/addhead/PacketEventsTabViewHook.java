@@ -41,51 +41,61 @@ public final class PacketEventsTabViewHook {
 
     private final AddHeads plugin;
     private final ConcurrentMap<UUID, ConcurrentMap<UUID, Component>> viewerBaseNames = new ConcurrentHashMap<>();
-    private PacketEventsAPI<?> packetEventsApi;
-    private PacketListenerCommon packetListener;
+    private final Object lifecycleLock = new Object();
+    private volatile PacketEventsAPI<?> packetEventsApi;
+    private volatile PacketListenerCommon packetListener;
 
     public PacketEventsTabViewHook(AddHeads plugin) {
         this.plugin = plugin;
     }
 
     public boolean start() {
-        Plugin packetEventsPlugin = Bukkit.getPluginManager().getPlugin("packetevents");
-        if (packetEventsPlugin == null || !packetEventsPlugin.isEnabled()) {
-            plugin.getLogger().warning("PacketEvents not found. Falling back to global player-list head rendering.");
-            return false;
-        }
-
-        PacketEventsAPI<?> api = PacketEvents.getAPI();
-        if (api == null || !api.isInitialized() || api.isTerminated()) {
-            plugin.getLogger().warning("PacketEvents found, but its API is not initialized. Falling back to global player-list head rendering.");
-            return false;
-        }
-
-        packetEventsApi = api;
-        packetListener = packetEventsApi.getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.HIGHEST) {
-            @Override
-            public void onPacketSend(PacketSendEvent event) {
-                if (event.isCancelled()) {
-                    return;
-                }
-                if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO_UPDATE) {
-                    rewritePlayerInfoUpdatePacket(event);
-                } else if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO) {
-                    rewriteLegacyPlayerInfoPacket(event);
-                }
+        synchronized (lifecycleLock) {
+            if (packetEventsApi != null && packetListener != null) {
+                return true;
             }
-        });
-        plugin.getLogger().info("PacketEvents detected. Viewer-based tab head rendering is enabled.");
-        return true;
+            Plugin packetEventsPlugin = Bukkit.getPluginManager().getPlugin("packetevents");
+            if (packetEventsPlugin == null || !packetEventsPlugin.isEnabled()) {
+                plugin.getLogger().warning("PacketEvents not found. Falling back to global player-list head rendering.");
+                return false;
+            }
+
+            PacketEventsAPI<?> api = PacketEvents.getAPI();
+            if (api == null || !api.isInitialized() || api.isTerminated()) {
+                plugin.getLogger().warning("PacketEvents found, but its API is not initialized. Falling back to global player-list head rendering.");
+                return false;
+            }
+
+            packetEventsApi = api;
+            packetListener = api.getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.HIGHEST) {
+                @Override
+                public void onPacketSend(PacketSendEvent event) {
+                    if (event.isCancelled()) {
+                        return;
+                    }
+                    if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO_UPDATE) {
+                        rewritePlayerInfoUpdatePacket(event);
+                    } else if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO) {
+                        rewriteLegacyPlayerInfoPacket(event);
+                    }
+                }
+            });
+            plugin.getLogger().info("PacketEvents detected. Viewer-based tab head rendering is enabled.");
+            return true;
+        }
     }
 
     public void stop() {
-        if (packetEventsApi != null && packetListener != null) {
-            packetEventsApi.getEventManager().unregisterListener(packetListener);
+        synchronized (lifecycleLock) {
+            PacketEventsAPI<?> api = packetEventsApi;
+            PacketListenerCommon listener = packetListener;
+            packetListener = null;
+            packetEventsApi = null;
+            if (api != null && listener != null) {
+                api.getEventManager().unregisterListener(listener);
+            }
+            viewerBaseNames.clear();
         }
-        packetListener = null;
-        packetEventsApi = null;
-        viewerBaseNames.clear();
     }
 
     public void forgetPlayer(UUID playerId) {
@@ -105,25 +115,27 @@ public final class PacketEventsTabViewHook {
     }
 
     public void refreshViewer(Player viewer) {
-        if (viewer == null || packetEventsApi == null || packetEventsApi.isTerminated()) {
+        PacketEventsAPI<?> api = packetEventsApi;
+        if (viewer == null || api == null || api.isTerminated()) {
             return;
         }
 
         List<Player> targets = new ArrayList<>(Bukkit.getOnlinePlayers());
-        sendDisplayNameUpdate(viewer, targets);
+        sendDisplayNameUpdate(api, viewer, targets);
     }
 
     public void refreshEntryForAllViewers(Player target) {
-        if (target == null || packetEventsApi == null || packetEventsApi.isTerminated()) {
+        PacketEventsAPI<?> api = packetEventsApi;
+        if (target == null || api == null || api.isTerminated()) {
             return;
         }
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            sendDisplayNameUpdate(viewer, List.of(target));
+            sendDisplayNameUpdate(api, viewer, List.of(target));
         }
     }
 
     private void rewritePlayerInfoUpdatePacket(PacketSendEvent event) {
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+        if (isTabApiManagingFormatting()) {
             return;
         }
         Player viewer = resolveViewer(event);
@@ -165,7 +177,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private void rewriteLegacyPlayerInfoPacket(PacketSendEvent event) {
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+        if (isTabApiManagingFormatting()) {
             return;
         }
         Player viewer = resolveViewer(event);
@@ -203,10 +215,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private boolean rewriteUpdateEntryForViewer(Player viewer, WrapperPlayServerPlayerInfoUpdate.PlayerInfo entry) {
-        if (entry == null) {
-            return false;
-        }
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+        if (entry == null || isTabApiManagingFormatting()) {
             return false;
         }
 
@@ -233,10 +242,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private boolean rewriteLegacyEntryForViewer(Player viewer, WrapperPlayServerPlayerInfo.PlayerData entry) {
-        if (entry == null) {
-            return false;
-        }
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+        if (entry == null || isTabApiManagingFormatting()) {
             return false;
         }
 
@@ -262,15 +268,12 @@ public final class PacketEventsTabViewHook {
         return true;
     }
 
-    private WrapperPlayServerPlayerInfoUpdate.PlayerInfo buildUpdateEntryForViewer(Player viewer, Player target) {
-        if (viewer == null || target == null) {
-            return null;
-        }
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+    private WrapperPlayServerPlayerInfoUpdate.PlayerInfo buildUpdateEntryForViewer(PacketEventsAPI<?> api, Player viewer, Player target) {
+        if (viewer == null || target == null || isTabApiManagingFormatting()) {
             return null;
         }
 
-        UserProfile profile = buildUserProfile(target);
+        UserProfile profile = buildUserProfile(api, target);
         Component display = buildDisplayComponent(viewer, target);
         return new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(
                 profile,
@@ -284,15 +287,12 @@ public final class PacketEventsTabViewHook {
         );
     }
 
-    private WrapperPlayServerPlayerInfo.PlayerData buildLegacyEntryForViewer(Player viewer, Player target) {
-        if (viewer == null || target == null) {
-            return null;
-        }
-        if (plugin.getTabApiBridge() != null && plugin.getTabApiBridge().isManagingTabFormatting()) {
+    private WrapperPlayServerPlayerInfo.PlayerData buildLegacyEntryForViewer(PacketEventsAPI<?> api, Player viewer, Player target) {
+        if (viewer == null || target == null || isTabApiManagingFormatting()) {
             return null;
         }
 
-        UserProfile profile = buildUserProfile(target);
+        UserProfile profile = buildUserProfile(api, target);
         Component display = buildDisplayComponent(viewer, target);
         return new WrapperPlayServerPlayerInfo.PlayerData(
                 display,
@@ -317,22 +317,22 @@ public final class PacketEventsTabViewHook {
                 : base;
     }
 
-    private void sendDisplayNameUpdate(Player viewer, List<Player> targets) {
+    private void sendDisplayNameUpdate(PacketEventsAPI<?> api, Player viewer, List<Player> targets) {
         if (viewer == null || !viewer.isOnline() || targets == null || targets.isEmpty()
-                || packetEventsApi == null || packetEventsApi.isTerminated()) {
+                || api == null || api.isTerminated()) {
             return;
         }
 
-        User user = packetEventsApi.getPlayerManager().getUser(viewer);
+        User user = api.getPlayerManager().getUser(viewer);
         if (user == null || user.getEncoderState() != ConnectionState.PLAY) {
             return;
         }
 
         PacketWrapper<?> packet;
-        if (usesPlayerInfoUpdate()) {
+        if (usesPlayerInfoUpdate(api)) {
             List<WrapperPlayServerPlayerInfoUpdate.PlayerInfo> entries = new ArrayList<>(targets.size());
             for (Player target : targets) {
-                WrapperPlayServerPlayerInfoUpdate.PlayerInfo entry = buildUpdateEntryForViewer(viewer, target);
+                WrapperPlayServerPlayerInfoUpdate.PlayerInfo entry = buildUpdateEntryForViewer(api, viewer, target);
                 if (entry != null) {
                     entries.add(entry);
                 }
@@ -350,7 +350,7 @@ public final class PacketEventsTabViewHook {
         } else {
             List<WrapperPlayServerPlayerInfo.PlayerData> entries = new ArrayList<>(targets.size());
             for (Player target : targets) {
-                WrapperPlayServerPlayerInfo.PlayerData entry = buildLegacyEntryForViewer(viewer, target);
+                WrapperPlayServerPlayerInfo.PlayerData entry = buildLegacyEntryForViewer(api, viewer, target);
                 if (entry != null) {
                     entries.add(entry);
                 }
@@ -371,6 +371,11 @@ public final class PacketEventsTabViewHook {
         }
     }
 
+    private boolean isTabApiManagingFormatting() {
+        TabApiBridge bridge = plugin.getTabApiBridge();
+        return bridge != null && bridge.isManagingTabFormatting();
+    }
+
     private Player resolveViewer(PacketSendEvent event) {
         if (event == null) {
             return null;
@@ -386,8 +391,8 @@ public final class PacketEventsTabViewHook {
         return null;
     }
 
-    private UserProfile buildUserProfile(Player target) {
-        if (usesPlayerInfoUpdate()) {
+    private UserProfile buildUserProfile(PacketEventsAPI<?> api, Player target) {
+        if (usesPlayerInfoUpdate(api)) {
             return new UserProfile(target.getUniqueId(), target.getName());
         }
         List<TextureProperty> properties = new ArrayList<>();
@@ -403,14 +408,14 @@ public final class PacketEventsTabViewHook {
     }
 
     private int resolvePing(Player target) {
-        if (target == null || (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target))) {
+        if (target == null || !Schedulers.isOwnedByCurrentRegion(target)) {
             return 0;
         }
         return target.getPing();
     }
 
     private GameMode resolveGameMode(Player target) {
-        if (target == null || (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target))) {
+        if (target == null || !Schedulers.isOwnedByCurrentRegion(target)) {
             return GameMode.defaultGameMode();
         }
         org.bukkit.GameMode bukkitGameMode = target.getGameMode();
@@ -421,13 +426,13 @@ public final class PacketEventsTabViewHook {
         return converted != null ? converted : GameMode.defaultGameMode();
     }
 
-    private boolean usesPlayerInfoUpdate() {
-        ServerVersion version = packetEventsApi.getServerManager().getVersion();
+    private boolean usesPlayerInfoUpdate(PacketEventsAPI<?> api) {
+        ServerVersion version = api.getServerManager().getVersion();
         return version == null || version.isNewerThanOrEquals(ServerVersion.V_1_19_3);
     }
 
     private Component resolveBaseComponent(Player target) {
-        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target)) {
+        if (!Schedulers.isOwnedByCurrentRegion(target)) {
             Component known = plugin.getKnownTabBaseName(target.getUniqueId());
             if (known != null) {
                 return known;
@@ -458,8 +463,9 @@ public final class PacketEventsTabViewHook {
 
     private Component resolveBaseComponent(Player viewer, UUID targetId, String targetName, Component packetDisplayName) {
         Component base = packetDisplayName;
-        Component tabApiBase = plugin.getTabApiBridge() != null
-                ? plugin.getTabApiBridge().resolveBaseComponent(targetId, targetName)
+        TabApiBridge tabBridge = plugin.getTabApiBridge();
+        Component tabApiBase = tabBridge != null
+                ? tabBridge.resolveBaseComponent(targetId, targetName)
                 : null;
         if (tabApiBase != null && (base == null || isPlainNameComponent(base, targetId, targetName))) {
             return tabApiBase;
@@ -515,7 +521,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private Component resolveTeamFormattedBase(Player viewer, Player target) {
-        if (viewer == null || target == null || Schedulers.isRegionized()) {
+        if (viewer == null || target == null || Schedulers.isRegionized() || !Schedulers.isOwnedByCurrentRegion(viewer)) {
             return null;
         }
 
@@ -576,7 +582,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private void rememberBaseComponent(Player viewer, UUID targetId, Component base) {
-        if (viewer == null || targetId == null || base == null) {
+        if (viewer == null || !viewer.isOnline() || targetId == null || base == null) {
             return;
         }
         viewerBaseNames
