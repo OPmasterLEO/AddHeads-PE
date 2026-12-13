@@ -8,7 +8,7 @@ description: |
   A plugin that adds player heads to chat, the in-game player list, and exposes a reusable head API.
   Author: goshkow (c) 2026
   Works on Purpur/Paper 1.21.11+.
-softdepend: [PlaceholderAPI, SkinsRestorer, ProtocolLib, TAB]
+softdepend: [PlaceholderAPI, SkinsRestorer, packetevents, TAB]
 commands:
   addhead:
     description: AddHeads command

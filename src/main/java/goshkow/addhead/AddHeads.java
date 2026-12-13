@@ -41,7 +41,7 @@ public final class AddHeads extends JavaPlugin {
     private SettingsMenu settingsMenu;
     private UpdateCheckerService updateCheckerService;
     private AddHeadsApiProvider apiProvider;
-    private ProtocolLibTabViewHook protocolLibTabViewHook;
+    private PacketEventsTabViewHook packetEventsTabViewHook;
     private TabApiBridge tabApiBridge;
     private final ConcurrentMap<UUID, Component> tabBaseNames = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Component> tabRenderedNames = new ConcurrentHashMap<>();
@@ -71,9 +71,13 @@ public final class AddHeads extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new AdminNoticeListener(this), this);
         getServer().getPluginManager().registerEvents(new SettingsMenuListener(this, settingsMenu, settingsSessionService), this);
         skinService.start(getCacheRefreshIntervalTicks());
-        protocolLibTabViewHook = new ProtocolLibTabViewHook(this);
-        if (!protocolLibTabViewHook.start()) {
-            protocolLibTabViewHook = null;
+        if (getServer().getPluginManager().getPlugin("packetevents") != null) {
+            packetEventsTabViewHook = new PacketEventsTabViewHook(this);
+            if (!packetEventsTabViewHook.start()) {
+                packetEventsTabViewHook = null;
+            }
+        } else {
+            getLogger().warning("PacketEvents not found. Falling back to global player-list head rendering.");
         }
         boolean tabReloadNeeded = synchronizeTabPluginConfig();
         startTabApiBridge();
@@ -116,9 +120,9 @@ public final class AddHeads extends JavaPlugin {
         if (updateCheckerService != null) {
             updateCheckerService.stop();
         }
-        if (protocolLibTabViewHook != null) {
-            protocolLibTabViewHook.stop();
-            protocolLibTabViewHook = null;
+        if (packetEventsTabViewHook != null) {
+            packetEventsTabViewHook.stop();
+            packetEventsTabViewHook = null;
         }
         if (tabApiBridge != null) {
             tabApiBridge.stop();
@@ -347,8 +351,8 @@ public final class AddHeads extends JavaPlugin {
         if (playerId != null) {
             tabBaseNames.remove(playerId);
             tabRenderedNames.remove(playerId);
-            if (protocolLibTabViewHook != null) {
-                protocolLibTabViewHook.forgetPlayer(playerId);
+            if (packetEventsTabViewHook != null) {
+                packetEventsTabViewHook.forgetPlayer(playerId);
             }
         }
     }
@@ -368,7 +372,7 @@ public final class AddHeads extends JavaPlugin {
             return;
         }
         if (isPerViewerTabRenderingEnabled()) {
-            protocolLibTabViewHook.refreshEntryForAllViewers(player);
+            packetEventsTabViewHook.refreshEntryForAllViewers(player);
             return;
         }
         Component base = tabBaseNames.computeIfAbsent(player.getUniqueId(), ignored -> {
@@ -423,7 +427,7 @@ public final class AddHeads extends JavaPlugin {
             return;
         }
         if (isPerViewerTabRenderingEnabled()) {
-            protocolLibTabViewHook.refreshViewer(viewer);
+            packetEventsTabViewHook.refreshViewer(viewer);
             return;
         }
         refreshTabListName(viewer);
@@ -442,7 +446,7 @@ public final class AddHeads extends JavaPlugin {
             return;
         }
         if (isPerViewerTabRenderingEnabled()) {
-            protocolLibTabViewHook.refreshAllViewers();
+            packetEventsTabViewHook.refreshAllViewers();
             return;
         }
         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
@@ -673,7 +677,7 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public boolean isPerViewerTabRenderingEnabled() {
-        return protocolLibTabViewHook != null;
+        return packetEventsTabViewHook != null;
     }
 
     private boolean isPremiumPlayer(org.bukkit.entity.Player player) {
