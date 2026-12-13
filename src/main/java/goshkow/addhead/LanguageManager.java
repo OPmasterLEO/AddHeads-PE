@@ -1,6 +1,5 @@
 package goshkow.addhead;
 
-import org.bukkit.ChatColor;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.Plugin;
@@ -14,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -35,7 +35,7 @@ public final class LanguageManager {
 
     private final Plugin plugin;
     private final Object ioLock = new Object();
-    private volatile YamlConfiguration languageConfig;
+    private volatile Map<String, String> messages = Map.of();
     private volatile String currentLanguageFile = "en-us.yml";
     private volatile List<String> cachedLanguageFiles = List.of("en-us.yml");
 
@@ -66,9 +66,18 @@ public final class LanguageManager {
                     plugin.getLogger().warning("Failed to update language file " + file.getName() + ": " + exception.getMessage());
                 }
             }
+            Map<String, String> flattened = new HashMap<>();
+            for (String key : loaded.getKeys(true)) {
+                if (!loaded.isConfigurationSection(key)) {
+                    String value = loaded.getString(key);
+                    if (value != null) {
+                        flattened.put(key, Utils.translateLegacyColors(value));
+                    }
+                }
+            }
             String resolvedFileName = file.getName();
             currentLanguageFile = resolvedFileName;
-            languageConfig = loaded;
+            messages = Map.copyOf(flattened);
             cachedLanguageFiles = scanAvailableLanguageFiles(folder, resolvedFileName);
         }
     }
@@ -121,11 +130,11 @@ public final class LanguageManager {
     }
 
     public String get(String key) {
-        YamlConfiguration config = languageConfig;
-        if (config == null) {
-            return key;
+        if (key == null) {
+            return "";
         }
-        return colorize(config.getString(key, key));
+        String value = messages.get(key);
+        return value != null ? value : Utils.translateLegacyColors(key);
     }
 
     public String get(String key, Map<String, String> placeholders) {
@@ -198,9 +207,5 @@ public final class LanguageManager {
             }
         }
         return changed;
-    }
-
-    private String colorize(String input) {
-        return ChatColor.translateAlternateColorCodes('&', input);
     }
 }

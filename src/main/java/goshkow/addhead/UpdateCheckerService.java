@@ -100,6 +100,11 @@ public final class UpdateCheckerService {
         }
     }
 
+    public void close() {
+        stop();
+        httpClient.shutdownNow();
+    }
+
     public void checkSafely() {
         try {
             checkNow();
@@ -119,9 +124,10 @@ public final class UpdateCheckerService {
         }
         int activeGeneration = generation.get();
         try {
-            VersionNumber currentVersion = VersionNumber.parse(plugin.getDescription().getVersion()).orElse(null);
+            String rawVersion = plugin.getPluginMeta().getVersion();
+            VersionNumber currentVersion = VersionNumber.parse(rawVersion).orElse(null);
             if (currentVersion == null) {
-                plugin.getLogger().warning("Could not parse the current plugin version: " + plugin.getDescription().getVersion());
+                plugin.getLogger().warning("Could not parse the current plugin version: " + rawVersion);
                 return;
             }
 
@@ -280,7 +286,7 @@ public final class UpdateCheckerService {
                 .timeout(Duration.ofSeconds(7))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "AddHeads/" + plugin.getDescription().getVersion())
+                .header("User-Agent", "AddHeads/" + plugin.getPluginMeta().getVersion())
                 .GET()
                 .build();
 
@@ -351,7 +357,7 @@ public final class UpdateCheckerService {
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(7))
                 .header("Accept", "application/json")
-                .header("User-Agent", "AddHeads/" + plugin.getDescription().getVersion())
+                .header("User-Agent", "AddHeads/" + plugin.getPluginMeta().getVersion())
                 .GET()
                 .build();
 
@@ -497,7 +503,7 @@ public final class UpdateCheckerService {
         Path target = updateFolder.toPath().resolve(fileName);
         HttpRequest request = HttpRequest.newBuilder(URI.create(candidate.downloadUrl()))
                 .timeout(Duration.ofSeconds(30))
-                .header("User-Agent", "AddHeads/" + plugin.getDescription().getVersion())
+                .header("User-Agent", "AddHeads/" + plugin.getPluginMeta().getVersion())
                 .GET()
                 .build();
 

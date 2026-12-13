@@ -21,10 +21,8 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPl
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
-import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scoreboard.Team;
@@ -109,8 +107,16 @@ public final class PacketEventsTabViewHook {
     }
 
     public void refreshAllViewers() {
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            refreshViewer(viewer);
+        PacketEventsAPI<?> api = packetEventsApi;
+        if (api == null || api.isTerminated()) {
+            return;
+        }
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        if (online.isEmpty()) {
+            return;
+        }
+        for (Player viewer : online) {
+            sendDisplayNameUpdate(api, viewer, online);
         }
     }
 
@@ -536,49 +542,26 @@ public final class PacketEventsTabViewHook {
         }
 
         TextComponent.Builder builder = Component.text();
-        String prefix = team.getPrefix();
-        if (prefix != null && !prefix.isEmpty()) {
-            builder.append(LegacyComponentSerializer.legacySection().deserialize(prefix));
+        Component prefix = team.prefix();
+        if (prefix != null && !prefix.equals(Component.empty())) {
+            builder.append(prefix);
         }
 
         Component nameComponent = Component.text(target.getName());
-        ChatColor color = team.getColor();
-        if (color != null && color != ChatColor.RESET) {
-            NamedTextColor named = toNamedTextColor(color);
-            if (named != null) {
-                nameComponent = nameComponent.color(named);
+        if (team.hasColor()) {
+            TextColor color = team.color();
+            if (color != null) {
+                nameComponent = nameComponent.color(color);
             }
         }
         builder.append(nameComponent);
 
-        String suffix = team.getSuffix();
-        if (suffix != null && !suffix.isEmpty()) {
-            builder.append(LegacyComponentSerializer.legacySection().deserialize(suffix));
+        Component suffix = team.suffix();
+        if (suffix != null && !suffix.equals(Component.empty())) {
+            builder.append(suffix);
         }
 
         return builder.build();
-    }
-
-    private NamedTextColor toNamedTextColor(ChatColor color) {
-        return switch (color) {
-            case BLACK -> NamedTextColor.BLACK;
-            case DARK_BLUE -> NamedTextColor.DARK_BLUE;
-            case DARK_GREEN -> NamedTextColor.DARK_GREEN;
-            case DARK_AQUA -> NamedTextColor.DARK_AQUA;
-            case DARK_RED -> NamedTextColor.DARK_RED;
-            case DARK_PURPLE -> NamedTextColor.DARK_PURPLE;
-            case GOLD -> NamedTextColor.GOLD;
-            case GRAY -> NamedTextColor.GRAY;
-            case DARK_GRAY -> NamedTextColor.DARK_GRAY;
-            case BLUE -> NamedTextColor.BLUE;
-            case GREEN -> NamedTextColor.GREEN;
-            case AQUA -> NamedTextColor.AQUA;
-            case RED -> NamedTextColor.RED;
-            case LIGHT_PURPLE -> NamedTextColor.LIGHT_PURPLE;
-            case YELLOW -> NamedTextColor.YELLOW;
-            case WHITE -> NamedTextColor.WHITE;
-            default -> null;
-        };
     }
 
     private void rememberBaseComponent(Player viewer, UUID targetId, Component base) {

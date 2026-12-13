@@ -8,7 +8,10 @@ import org.bukkit.plugin.Plugin;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
 
 /**
@@ -31,6 +34,7 @@ public final class TabApiBridge {
 
     private final AddHeads plugin;
     private final Object lifecycleLock = new Object();
+    private final ConcurrentMap<MethodKey, Optional<Method>> methodCache = new ConcurrentHashMap<>();
     private volatile Plugin tabPlugin;
     private volatile ClassLoader classLoader;
     private volatile Object tabApi;
@@ -40,6 +44,8 @@ public final class TabApiBridge {
     private volatile Object relationalPlaceholder;
     private volatile Object playerLoadHandler;
     private volatile Object tabLoadHandler;
+    private volatile Schedulers.Handle initialRefreshTask = Schedulers.Handle.NONE;
+    private volatile Schedulers.Handle delayedRefreshTask = Schedulers.Handle.NONE;
 
     public TabApiBridge(AddHeads plugin) {
         this.plugin = plugin;
@@ -73,8 +79,8 @@ public final class TabApiBridge {
                 }
 
                 registerHandlers();
-                Schedulers.runGlobal(plugin, this::refreshAll);
-                Schedulers.runGlobalLater(plugin, this::refreshAll, 40L);
+                initialRefreshTask = Schedulers.runGlobal(plugin, this::refreshAll);
+                delayedRefreshTask = Schedulers.runGlobalLater(plugin, this::refreshAll, 40L);
                 plugin.getLogger().info("TAB detected. Direct TAB API tablist compatibility is enabled.");
                 return true;
             } catch (ReflectiveOperationException | RuntimeException exception) {
@@ -87,6 +93,10 @@ public final class TabApiBridge {
 
     public void stop() {
         synchronized (lifecycleLock) {
+            initialRefreshTask.cancel();
+            delayedRefreshTask.cancel();
+            initialRefreshTask = Schedulers.Handle.NONE;
+            delayedRefreshTask = Schedulers.Handle.NONE;
             clearAll();
             unregister(playerLoadHandler);
             unregister(tabLoadHandler);
@@ -100,6 +110,7 @@ public final class TabApiBridge {
             tabApi = null;
             classLoader = null;
             tabPlugin = null;
+            methodCache.clear();
         }
     }
 
@@ -460,15 +471,14 @@ public final class TabApiBridge {
         }
 
         try {
-            for (Method method : placeholder.getClass().getMethods()) {
-                if ("update".equals(method.getName()) && method.getParameterCount() == 2) {
-                    method.invoke(placeholder, viewerTabPlayer, targetTabPlayer);
-                    return;
-                }
-                if ("updateValue".equals(method.getName()) && method.getParameterCount() == 3) {
-                    method.invoke(placeholder, viewerTabPlayer, targetTabPlayer, buildHeadValue(viewerTabPlayer, targetTabPlayer));
-                    return;
-                }
+            Method updateTwo = resolveMethodByArity(placeholder.getClass(), "update", 2);
+            if (updateTwo != null) {
+                updateTwo.invoke(placeholder, viewerTabPlayer, targetTabPlayer);
+                return;
+            }
+            Method updateThree = resolveMethodByArity(placeholder.getClass(), "updateValue", 3);
+            if (updateThree != null) {
+                updateThree.invoke(placeholder, viewerTabPlayer, targetTabPlayer, buildHeadValue(viewerTabPlayer, targetTabPlayer));
             }
         } catch (ReflectiveOperationException ignored) {
         }
@@ -501,16 +511,15 @@ public final class TabApiBridge {
     }
 
     private void setStringValue(Object target, String methodName, Object tabPlayer, String value) {
+        if (target == null) {
+            return;
+        }
         try {
-            for (Method method : target.getClass().getMethods()) {
-                if (!method.getName().equals(methodName) || method.getParameterCount() != 2) {
-                    continue;
-                }
+            Method method = resolveMethodByArity(target.getClass(), methodName, 2);
+            if (method != null) {
                 method.invoke(target, tabPlayer, value);
-                return;
             }
         } catch (ReflectiveOperationException ignored) {
-            // Best effort only.
         }
     }
 
@@ -519,8 +528,8 @@ public final class TabApiBridge {
             return null;
         }
         try {
-            Method method = target.getClass().getMethod(methodName);
-            return method.invoke(target);
+            Method method = resolveMethod(target.getClass(), methodName, null);
+            return method != null ? method.invoke(target) : null;
         } catch (ReflectiveOperationException ignored) {
             return null;
         }
@@ -531,8 +540,8 @@ public final class TabApiBridge {
             return null;
         }
         try {
-            Method method = target.getClass().getMethod(methodName, parameterType);
-            return method.invoke(target, argument);
+            Method method = resolveMethod(target.getClass(), methodName, parameterType);
+            return method != null ? method.invoke(target, argument) : null;
         } catch (ReflectiveOperationException ignored) {
             return null;
         }
@@ -543,17 +552,44 @@ public final class TabApiBridge {
             return null;
         }
         try {
-            for (Method method : target.getClass().getMethods()) {
-                if (!method.getName().equals(methodName) || method.getParameterCount() != 1) {
-                    continue;
-                }
-                Object value = method.invoke(target, argument);
-                return value instanceof String text ? text : null;
+            Method method = resolveMethodByArity(target.getClass(), methodName, 1);
+            if (method == null) {
+                return null;
             }
+            Object value = method.invoke(target, argument);
+            return value instanceof String text ? text : null;
         } catch (ReflectiveOperationException ignored) {
             return null;
         }
-        return null;
+    }
+
+    private Method resolveMethod(Class<?> owner, String methodName, Class<?> parameterType) {
+        MethodKey key = new MethodKey(owner, methodName, parameterType, parameterType == null ? 0 : 1);
+        return methodCache.computeIfAbsent(key, ignored -> {
+            try {
+                Method method = parameterType == null
+                        ? owner.getMethod(methodName)
+                        : owner.getMethod(methodName, parameterType);
+                return Optional.of(method);
+            } catch (NoSuchMethodException e) {
+                return Optional.empty();
+            }
+        }).orElse(null);
+    }
+
+    private Method resolveMethodByArity(Class<?> owner, String methodName, int arity) {
+        MethodKey key = new MethodKey(owner, methodName, null, arity);
+        return methodCache.computeIfAbsent(key, ignored -> {
+            for (Method method : owner.getMethods()) {
+                if (method.getName().equals(methodName) && method.getParameterCount() == arity) {
+                    return Optional.of(method);
+                }
+            }
+            return Optional.empty();
+        }).orElse(null);
+    }
+
+    private record MethodKey(Class<?> owner, String name, Class<?> paramType, int arity) {
     }
 
     private String stripOwnPlaceholder(String prefix) {

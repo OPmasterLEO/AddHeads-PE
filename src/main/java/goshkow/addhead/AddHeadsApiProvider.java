@@ -23,7 +23,7 @@ public final class AddHeadsApiProvider implements AddHeadsProvider {
 
     @Override
     public String getPluginVersion() {
-        return plugin.getDescription().getVersion();
+        return plugin.getPluginMeta().getVersion();
     }
 
     @Override

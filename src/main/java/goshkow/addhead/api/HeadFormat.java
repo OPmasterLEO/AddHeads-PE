@@ -1,12 +1,10 @@
 package goshkow.addhead.api;
 
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
-/**
- * Export formats supported by AddHeads for API and placeholders.
- */
 public enum HeadFormat {
     JSON_COMPONENT("json"),
     SIGNED_TAG("signed_tag"),
@@ -19,6 +17,16 @@ public enum HeadFormat {
     SIGNED_TEXTURE("signed_texture"),
     SEPARATOR("separator"),
     SKIN_READY("skin_ready");
+
+    private static final Map<String, HeadFormat> BY_KEY;
+
+    static {
+        Map<String, HeadFormat> map = new HashMap<>();
+        for (HeadFormat format : values()) {
+            map.put(format.key, format);
+        }
+        BY_KEY = Map.copyOf(map);
+    }
 
     private final String key;
 
@@ -34,9 +42,6 @@ public enum HeadFormat {
         if (key == null || key.isBlank()) {
             return Optional.empty();
         }
-        String normalized = key.trim().toLowerCase(Locale.ROOT);
-        return Arrays.stream(values())
-                .filter(format -> format.key.equals(normalized))
-                .findFirst();
+        return Optional.ofNullable(BY_KEY.get(key.trim().toLowerCase(Locale.ROOT)));
     }
 }

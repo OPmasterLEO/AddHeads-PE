@@ -74,6 +74,12 @@ public final class SkinService {
         }
     }
 
+    public void close() {
+        stop();
+        clear();
+        httpClient.shutdownNow();
+    }
+
     public void clear() {
         cache.clear();
     }
@@ -112,11 +118,11 @@ public final class SkinService {
         }
     }
 
-    public void refreshLater(UUID playerId, String playerName, long delayTicks) {
+    public Schedulers.Handle refreshLater(UUID playerId, String playerName, long delayTicks) {
         if (playerId == null) {
-            return;
+            return Schedulers.Handle.NONE;
         }
-        Schedulers.runAsyncLater(plugin, () -> refreshNow(playerId, playerName), delayTicks);
+        return Schedulers.runAsyncLater(plugin, () -> refreshNow(playerId, playerName), delayTicks);
     }
 
     public void refreshOnlinePlayers() {
@@ -243,7 +249,7 @@ public final class SkinService {
                     .uri(URI.create("https://api.mojang.com/users/profiles/minecraft/" + encodedName))
                     .GET()
                     .timeout(Duration.ofSeconds(10L))
-                    .header("User-Agent", "AddHeads/" + plugin.getDescription().getVersion())
+                    .header("User-Agent", "AddHeads/" + plugin.getPluginMeta().getVersion())
                     .build();
 
             HttpResponse<String> profileResponse = httpClient.send(profileRequest, HttpResponse.BodyHandlers.ofString());
@@ -266,7 +272,7 @@ public final class SkinService {
                     .uri(URI.create("https://sessionserver.mojang.com/session/minecraft/profile/" + id + "?unsigned=false"))
                     .GET()
                     .timeout(Duration.ofSeconds(10L))
-                    .header("User-Agent", "AddHeads/" + plugin.getDescription().getVersion())
+                    .header("User-Agent", "AddHeads/" + plugin.getPluginMeta().getVersion())
                     .build();
 
             HttpResponse<String> textureResponse = httpClient.send(textureRequest, HttpResponse.BodyHandlers.ofString());

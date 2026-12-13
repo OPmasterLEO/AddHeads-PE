@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AddHeads extends JavaPlugin {
 
     private volatile SkinService skinService;
+    private volatile SkinSyncListener skinSyncListener;
     private volatile HeadPlaceholderExpansion placeholderExpansion;
     private volatile PlayerPreferenceService preferenceService;
     private volatile LanguageManager languageManager;
@@ -81,7 +82,8 @@ public final class AddHeads extends JavaPlugin {
         // Decorate the final chat component after external formatters finish their work.
         getServer().getPluginManager().registerEvents(new AsyncChatListener(this, skinService), this);
 
-        getServer().getPluginManager().registerEvents(new SkinSyncListener(this, skinService), this);
+        skinSyncListener = new SkinSyncListener(this, skinService);
+        getServer().getPluginManager().registerEvents(skinSyncListener, this);
         getServer().getPluginManager().registerEvents(new AdminNoticeListener(this), this);
         getServer().getPluginManager().registerEvents(new SettingsMenuListener(this, settingsMenu, settingsSessionService), this);
         skinService.start(getCacheRefreshIntervalTicks());
@@ -128,14 +130,17 @@ public final class AddHeads extends JavaPlugin {
     @Override
     public void onDisable() {
         disabling = true;
+        SkinSyncListener syncListener = skinSyncListener;
+        if (syncListener != null) {
+            syncListener.clear();
+        }
         SkinService skins = skinService;
         if (skins != null) {
-            skins.stop();
-            skins.clear();
+            skins.close();
         }
         UpdateCheckerService updater = updateCheckerService;
         if (updater != null) {
-            updater.stop();
+            updater.close();
         }
         PacketEventsTabViewHook hook = packetEventsTabViewHook;
         packetEventsTabViewHook = null;
@@ -596,11 +601,11 @@ public final class AddHeads extends JavaPlugin {
         player.playerListName(headed);
     }
 
-    public void refreshTabListNameLater(org.bukkit.entity.Player player, long delayTicks) {
+    public Schedulers.Handle refreshTabListNameLater(org.bukkit.entity.Player player, long delayTicks) {
         if (player == null) {
-            return;
+            return Schedulers.Handle.NONE;
         }
-        Schedulers.runForLater(this, player, () -> {
+        return Schedulers.runForLater(this, player, () -> {
             if (player.isOnline()) {
                 refreshTabListName(player);
             }
@@ -624,11 +629,11 @@ public final class AddHeads extends JavaPlugin {
         refreshTabListName(viewer);
     }
 
-    public void refreshTabViewLater(org.bukkit.entity.Player viewer, long delayTicks) {
+    public Schedulers.Handle refreshTabViewLater(org.bukkit.entity.Player viewer, long delayTicks) {
         if (viewer == null) {
-            return;
+            return Schedulers.Handle.NONE;
         }
-        Schedulers.runForLater(this, viewer, () -> {
+        return Schedulers.runForLater(this, viewer, () -> {
             if (viewer.isOnline()) {
                 refreshTabView(viewer);
             }
@@ -1122,7 +1127,7 @@ public final class AddHeads extends JavaPlugin {
         }
 
         String rawPrefix = config.getString("messages.prefix", "&b[AddHeads] &r");
-        String translatedPrefix = org.bukkit.ChatColor.translateAlternateColorCodes('&', rawPrefix != null ? rawPrefix : "&b[AddHeads] &r");
+        String translatedPrefix = Utils.translateLegacyColors(rawPrefix != null ? rawPrefix : "&b[AddHeads] &r");
 
         configSnapshot = new ConfigSnapshot(
                 config.getBoolean("chat", true),
@@ -1182,7 +1187,7 @@ public final class AddHeads extends JavaPlugin {
                     false,
                     true,
                     "en-us.yml",
-                    org.bukkit.ChatColor.translateAlternateColorCodes('&', "&b[AddHeads] &r"),
+                    Utils.translateLegacyColors("&b[AddHeads] &r"),
                     60L,
                     true,
                     6L

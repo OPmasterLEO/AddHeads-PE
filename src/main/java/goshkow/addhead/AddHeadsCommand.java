@@ -96,8 +96,8 @@ public final class AddHeadsCommand implements CommandExecutor, TabCompleter {
 
         if (args.length == 1 && args[0].equalsIgnoreCase("info")) {
             sender.sendMessage(plugin.getLanguageManager().get("command.info.line1", Map.of(
-                    "name", plugin.getDescription().getName(),
-                    "version", plugin.getDescription().getVersion()
+                    "name", plugin.getPluginMeta().getName(),
+                    "version", plugin.getPluginMeta().getVersion()
             )));
             sender.sendMessage(plugin.getLanguageManager().get("command.info.line2", Map.of(
                     "author", "goshkow"

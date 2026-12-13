@@ -211,12 +211,10 @@ public final class Utils {
      */
     public static String buildTabTextureHash(SkinService skinService, UUID playerId, String playerName) {
         TextureData texture = getCurrentTextureData(skinService, playerId, playerName);
-        if (texture == null || texture.value == null || texture.value.isBlank()) {
+        if (texture == null || texture.textureHash() == null || texture.textureHash().isBlank()) {
             return "";
         }
-
-        String hash = extractTextureHash(texture.value);
-        return hash == null || hash.isBlank() ? "" : hash;
+        return texture.textureHash();
     }
 
     /**
@@ -414,7 +412,36 @@ public final class Utils {
         }
     }
 
+    public static String translateLegacyColors(String input) {
+        if (input == null || input.isEmpty()) {
+            return input == null ? "" : input;
+        }
+        char[] chars = input.toCharArray();
+        boolean changed = false;
+        for (int i = 0; i < chars.length - 1; i++) {
+            if (chars[i] == '&' && isLegacyColorCode(chars[i + 1])) {
+                chars[i] = '\u00A7';
+                chars[i + 1] = Character.toLowerCase(chars[i + 1]);
+                changed = true;
+            }
+        }
+        return changed ? new String(chars) : input;
+    }
+
+    private static boolean isLegacyColorCode(char ch) {
+        return (ch >= '0' && ch <= '9')
+                || (ch >= 'a' && ch <= 'f')
+                || (ch >= 'A' && ch <= 'F')
+                || (ch >= 'k' && ch <= 'o')
+                || (ch >= 'K' && ch <= 'O')
+                || ch == 'r' || ch == 'R'
+                || ch == 'x' || ch == 'X';
+    }
+
     private static String extractTextureHash(String textureValue) {
+        if (textureValue == null || textureValue.isBlank()) {
+            return null;
+        }
         try {
             String decoded = new String(Base64.getDecoder().decode(textureValue), StandardCharsets.UTF_8);
             Matcher matcher = TEXTURE_URL_PATTERN.matcher(decoded);
@@ -427,9 +454,9 @@ public final class Utils {
     private record ResolvedProperty(String name, String value, String signature) {
     }
 
-    /**
-     * Immutable texture payload used by placeholder formatters.
-     */
-    public record TextureData(String value, String signature) {
+    public record TextureData(String value, String signature, String textureHash) {
+        public TextureData(String value, String signature) {
+            this(value, signature, extractTextureHash(value));
+        }
     }
 }

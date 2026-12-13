@@ -1,17 +1,19 @@
 package goshkow.addhead;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.event.HoverEvent;
-import net.kyori.adventure.text.format.NamedTextColor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -261,11 +263,11 @@ public final class SettingsMenu {
     }
 
     private Inventory build(Player player) {
-        String title = ChatColor.stripColor(plugin.getLanguageManager().get("settings.menu.title"));
+        String title = stripColors(plugin.getLanguageManager().get("settings.menu.title"));
         if (title == null || title.isBlank()) {
             title = "AddHeads settings";
         }
-        Inventory inventory = Bukkit.createInventory(new SettingsMenuHolder(), SIZE, colorize("&8" + title));
+        Inventory inventory = Bukkit.createInventory(new SettingsMenuHolder(), SIZE, Component.text(title, NamedTextColor.DARK_GRAY));
 
         fillBackground(inventory);
 
@@ -341,8 +343,8 @@ public final class SettingsMenu {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(colorize(name));
-            meta.setLore(colorize(lore));
+            meta.displayName(toItemComponent(name));
+            meta.lore(toItemComponents(lore));
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS);
             stack.setItemMeta(meta);
         }
@@ -370,16 +372,27 @@ public final class SettingsMenu {
         return lore;
     }
 
-    private List<String> colorize(List<String> input) {
-        List<String> result = new ArrayList<>(input.size());
+    private List<Component> toItemComponents(List<String> input) {
+        List<Component> result = new ArrayList<>(input.size());
         for (String line : input) {
-            result.add(colorize(line));
+            result.add(toItemComponent(line));
         }
         return result;
     }
 
-    private String colorize(String input) {
-        return ChatColor.translateAlternateColorCodes('&', input);
+    private Component toItemComponent(String input) {
+        return LegacyComponentSerializer.legacySection()
+                .deserialize(Utils.translateLegacyColors(input))
+                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    }
+
+    private String stripColors(String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        return PlainTextComponentSerializer.plainText().serialize(
+                LegacyComponentSerializer.legacySection().deserialize(Utils.translateLegacyColors(input))
+        );
     }
 
     private String booleanState(boolean value) {
@@ -410,7 +423,7 @@ public final class SettingsMenu {
     }
 
     private Component buildCancelLine() {
-        String rawText = ChatColor.stripColor(plugin.getLanguageManager().get("settings.prompt.cancel"));
+        String rawText = stripColors(plugin.getLanguageManager().get("settings.prompt.cancel"));
         if (rawText == null || rawText.isBlank()) {
             rawText = "Click here to cancel.";
         }
