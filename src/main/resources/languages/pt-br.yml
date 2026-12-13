@@ -1,9 +1,12 @@
 command:
   no-permission: "&7Você não tem permissão para usar este comando."
   players-only: "&7Este comando só pode ser usado por jogadores."
-  usage: "&7Uso: &f/hd <togglechat|toggletab|settings|info>"
+  usage: "&7Uso: &f/hd <toggle|togglechat|toggletab|settings|info>"
   reload:
     success: "&7Configuração, idioma e cache de skins recarregados."
+  toggle:
+    enabled: "&7As cabeças no chat e na lista de jogadores agora estão ativadas para você."
+    disabled: "&7As cabeças no chat e na lista de jogadores agora estão desativadas para você."
   togglechat:
     enabled: "&7As cabeças no chat agora estão ativadas para você."
     disabled: "&7As cabeças no chat agora estão desativadas para você."

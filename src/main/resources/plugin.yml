@@ -14,7 +14,7 @@ commands:
   addhead:
     description: AddHeads command
     aliases: [hd]
-    usage: /hd <togglechat|toggletab|settings|info|reload|update>
+    usage: /hd <toggle|togglechat|toggletab|settings|info|reload|update>
 permissions:
   addhead.settings:
     description: Allows opening AddHeads settings GUI
@@ -22,6 +22,9 @@ permissions:
   addhead.reload:
     description: Allows reloading AddHeads configuration and skin cache
     default: op
+  addhead.toggle:
+    description: Allows toggling both your own chat and tab heads
+    default: true
   addhead.togglechat:
     description: Allows toggling your own chat heads
     default: true

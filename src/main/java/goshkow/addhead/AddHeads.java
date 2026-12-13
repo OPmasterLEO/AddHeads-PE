@@ -793,6 +793,13 @@ public final class AddHeads extends JavaPlugin {
         return enabled;
     }
 
+    public boolean toggleAllFor(org.bukkit.entity.Player player) {
+        boolean next = !(isChatEnabledFor(player) || isTabEnabledFor(player));
+        preferenceService.setBoth(player.getUniqueId(), next);
+        refreshTabView(player);
+        return next;
+    }
+
     private boolean isChatEnabledFor(org.bukkit.entity.Player player) {
         UUID playerId = player.getUniqueId();
         if (preferenceService.hasChatPreference(playerId)) {

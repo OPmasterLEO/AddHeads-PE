@@ -1,9 +1,12 @@
 command:
   no-permission: "&7你没有使用此命令的权限。"
   players-only: "&7此命令只能由玩家使用。"
-  usage: "&7用法：&f/hd <togglechat|toggletab|settings|info>"
+  usage: "&7用法：&f/hd <toggle|togglechat|toggletab|settings|info>"
   reload:
     success: "&7配置、语言和皮肤缓存已重新加载。"
+  toggle:
+    enabled: "&7聊天和玩家列表中的头颅现在对你已启用。"
+    disabled: "&7聊天和玩家列表中的头颅现在对你已禁用。"
   togglechat:
     enabled: "&7聊天中的头颅现在对你已启用。"
     disabled: "&7聊天中的头颅现在对你已禁用。"

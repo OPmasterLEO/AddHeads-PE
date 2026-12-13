@@ -1,9 +1,12 @@
 ﻿command:
   no-permission: "&7У вас нет прав на использование этой команды."
   players-only: "&7Эта команда доступна только игрокам."
-  usage: "&7Использование: &f/hd <togglechat|toggletab|settings|info>"
+  usage: "&7Использование: &f/hd <toggle|togglechat|toggletab|settings|info>"
   reload:
     success: "&7Конфиг, язык и кэш скинов успешно перезагружены."
+  toggle:
+    enabled: "&7Головы в чате и списке игроков теперь включены для вас."
+    disabled: "&7Головы в чате и списке игроков теперь выключены для вас."
   togglechat:
     enabled: "&7Головы в чате теперь включены для вас."
     disabled: "&7Головы в чате теперь выключены для вас."

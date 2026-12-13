@@ -40,6 +40,24 @@ public final class AddHeadsCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
+        if (args.length == 1 && args[0].equalsIgnoreCase("toggle")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(plugin.message("command.players-only"));
+                return true;
+            }
+            if (!player.hasPermission("addhead.toggle")) {
+                player.sendMessage(plugin.message("command.no-permission"));
+                return true;
+            }
+
+            boolean enabled = plugin.toggleAllFor(player);
+            sender.sendMessage(plugin.message(
+                    enabled ? "command.toggle.enabled" : "command.toggle.disabled"
+            ));
+            playCommandSound(player);
+            return true;
+        }
+
         if (args.length == 1 && args[0].equalsIgnoreCase("togglechat")) {
             if (!(sender instanceof Player player)) {
                 sender.sendMessage(plugin.message("command.players-only"));
@@ -138,6 +156,9 @@ public final class AddHeadsCommand implements CommandExecutor, TabCompleter {
             List<String> suggestions = new java.util.ArrayList<>();
             String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
 
+            if (sender.hasPermission("addhead.toggle")) {
+                addSuggestion(suggestions, "toggle", prefix);
+            }
             if (sender.hasPermission("addhead.togglechat")) {
                 addSuggestion(suggestions, "togglechat", prefix);
             }

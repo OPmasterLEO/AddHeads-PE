@@ -1,9 +1,12 @@
 command:
   no-permission: "&7Du hast keine Berechtigung für diesen Befehl."
   players-only: "&7Dieser Befehl kann nur von Spielern verwendet werden."
-  usage: "&7Verwendung: &f/hd <togglechat|toggletab|settings|info>"
+  usage: "&7Verwendung: &f/hd <toggle|togglechat|toggletab|settings|info>"
   reload:
     success: "&7Konfiguration, Sprache und Skin-Cache neu geladen."
+  toggle:
+    enabled: "&7Chat- und Tab-Köpfe sind jetzt für dich aktiviert."
+    disabled: "&7Chat- und Tab-Köpfe sind jetzt für dich deaktiviert."
   togglechat:
     enabled: "&7Chat-Köpfe sind jetzt für dich aktiviert."
     disabled: "&7Chat-Köpfe sind jetzt für dich deaktiviert."

@@ -155,6 +155,15 @@ public final class PlayerPreferenceService {
         return setTab(playerId, next);
     }
 
+    public boolean setBoth(UUID playerId, boolean value) {
+        if (playerId != null) {
+            chatPreferences.put(playerId, value);
+            tabPreferences.put(playerId, value);
+            scheduleSave();
+        }
+        return value;
+    }
+
     public void setPremiumState(UUID playerId, boolean premium) {
         if (playerId != null) {
             premiumStates.put(playerId, premium);
