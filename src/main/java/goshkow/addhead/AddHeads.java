@@ -19,11 +19,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Main plugin bootstrap.
@@ -45,6 +48,12 @@ public final class AddHeads extends JavaPlugin {
     private TabApiBridge tabApiBridge;
     private final ConcurrentMap<UUID, Component> tabBaseNames = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Component> tabRenderedNames = new ConcurrentHashMap<>();
+    private final Object configLock = new Object();
+    private final Object configIoLock = new Object();
+    private final AtomicBoolean configSaveScheduled = new AtomicBoolean(false);
+    private final AtomicBoolean configDirty = new AtomicBoolean(false);
+    private final AtomicBoolean reloadRunning = new AtomicBoolean(false);
+    private volatile ConfigSnapshot configSnapshot = ConfigSnapshot.defaults();
     private NamespacedKey tabBaseNameKey;
     private NamespacedKey tabRenderedNameKey;
 
@@ -52,6 +61,7 @@ public final class AddHeads extends JavaPlugin {
     public void onEnable() {
         saveDefaultConfig();
         refreshConfigDefaults();
+        refreshConfigSnapshot();
         skinService = new SkinService(this);
         preferenceService = new PlayerPreferenceService(this);
         languageManager = new LanguageManager(this);
@@ -61,7 +71,7 @@ public final class AddHeads extends JavaPlugin {
         tabBaseNameKey = new NamespacedKey(this, "tab_base_name");
         tabRenderedNameKey = new NamespacedKey(this, "tab_rendered_name");
         preferenceService.load();
-        languageManager.reload(getConfig().getString("language.file", "en-us.yml"));
+        languageManager.reload(getLanguageFile());
         getServer().getServicesManager().register(AddHeadsProvider.class, apiProvider, this, ServicePriority.Normal);
 
         // Decorate the final chat component after external formatters finish their work.
@@ -130,6 +140,9 @@ public final class AddHeads extends JavaPlugin {
         }
         restoreAllTabListNames();
         Schedulers.cancelAll(this);
+        if (configDirty.get()) {
+            flushConfigToDisk();
+        }
         if (preferenceService != null) {
             preferenceService.save();
         }
@@ -141,46 +154,172 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public void reloadPlugin() {
+        reloadPlugin(null);
+    }
+
+    public void reloadPlugin(Runnable onComplete) {
+        if (!reloadRunning.compareAndSet(false, true)) {
+            if (onComplete != null) {
+                onComplete.run();
+            }
+            return;
+        }
         restoreAllTabListNames();
         tabBaseNames.clear();
         tabRenderedNames.clear();
-        reloadConfig();
-        refreshConfigDefaults();
-        if (preferenceService != null) {
-            preferenceService.load();
-        }
-        reloadLanguage();
-        restartSkinService();
-        if (updateCheckerService != null) {
-            updateCheckerService.restart();
-        }
-        boolean tabReloadNeeded = synchronizeTabPluginConfig();
-        if (tabApiBridge == null) {
-            startTabApiBridge();
-        }
-        if (tabReloadNeeded) {
-            scheduleTabReload();
-        }
-        for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-            Schedulers.runFor(this, player, () -> {
-                if (!player.isOnline()) {
-                    return;
+
+        Schedulers.runAsync(this, () -> {
+            try {
+                if (configDirty.get()) {
+                    flushConfigToDisk();
                 }
-                captureTabBaseName(player);
-                syncPremiumDefaults(player);
-            });
-        }
-        refreshAllTabListNames();
-        if (Schedulers.isRegionized() && !Schedulers.isGlobalTickThread()) {
-            Schedulers.runGlobal(this, () -> Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent()));
-        } else {
-            Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent());
-        }
+                YamlConfiguration defaultConfig = loadBundledConfig();
+                File configFile = new File(getDataFolder(), "config.yml");
+                YamlConfiguration fileConfig;
+                synchronized (configIoLock) {
+                    fileConfig = YamlConfiguration.loadConfiguration(configFile);
+                    if (defaultConfig != null && mergeMissingConfigKeys(fileConfig, defaultConfig)) {
+                        try {
+                            fileConfig.save(configFile);
+                        } catch (IOException exception) {
+                            getLogger().warning("Failed to update config.yml with new defaults: " + exception.getMessage());
+                        }
+                    }
+                }
+                String serialized = fileConfig.saveToString();
+                synchronized (configLock) {
+                    try {
+                        getConfig().loadFromString(serialized);
+                    } catch (Exception exception) {
+                        getLogger().warning("Failed to apply reloaded config.yml: " + exception.getMessage());
+                    }
+                    if (defaultConfig != null) {
+                        getConfig().setDefaults(defaultConfig);
+                        getConfig().options().copyDefaults(true);
+                    }
+                    refreshConfigSnapshotLocked();
+                }
+
+                if (preferenceService != null) {
+                    preferenceService.load();
+                }
+                if (languageManager != null) {
+                    languageManager.reload(getLanguageFile());
+                }
+                boolean tabReloadNeeded = synchronizeTabPluginConfig();
+
+                Schedulers.runGlobal(this, () -> {
+                    try {
+                        restartSkinService();
+                        if (updateCheckerService != null) {
+                            updateCheckerService.restart();
+                        }
+                        if (tabApiBridge == null) {
+                            startTabApiBridge();
+                        }
+                        if (tabReloadNeeded) {
+                            scheduleTabReload();
+                        }
+                        for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
+                            Schedulers.runFor(this, player, () -> {
+                                if (!player.isOnline()) {
+                                    return;
+                                }
+                                captureTabBaseName(player);
+                                syncPremiumDefaults(player);
+                            });
+                        }
+                        refreshAllTabListNames();
+                        Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent());
+                    } finally {
+                        reloadRunning.set(false);
+                        if (onComplete != null) {
+                            onComplete.run();
+                        }
+                    }
+                });
+            } catch (RuntimeException exception) {
+                reloadRunning.set(false);
+                throw exception;
+            }
+        });
     }
 
     public void reloadLanguage() {
         if (languageManager != null) {
-            languageManager.reload(getConfig().getString("language.file", "en-us.yml"));
+            languageManager.reload(getLanguageFile());
+        }
+    }
+
+    public void reloadLanguageAsync(Runnable onComplete) {
+        if (languageManager != null) {
+            languageManager.reloadAsync(getLanguageFile(), onComplete);
+        } else if (onComplete != null) {
+            onComplete.run();
+        }
+    }
+
+    public void setConfigValueAsync(String path, Object value) {
+        synchronized (configLock) {
+            getConfig().set(path, value);
+            refreshConfigSnapshotLocked();
+        }
+        saveConfigAsync();
+    }
+
+    public boolean toggleConfigBooleanAsync(String path, boolean defaultValue) {
+        boolean next;
+        synchronized (configLock) {
+            next = !getConfig().getBoolean(path, defaultValue);
+            getConfig().set(path, next);
+            refreshConfigSnapshotLocked();
+        }
+        saveConfigAsync();
+        return next;
+    }
+
+    public void saveConfigAsync() {
+        configDirty.set(true);
+        if (!isEnabled()) {
+            flushConfigToDisk();
+            return;
+        }
+        if (!configSaveScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        Schedulers.runAsync(this, this::drainConfigSaveQueue);
+    }
+
+    private void drainConfigSaveQueue() {
+        try {
+            while (configDirty.get()) {
+                flushConfigToDisk();
+            }
+        } finally {
+            configSaveScheduled.set(false);
+            if (configDirty.get() && isEnabled() && configSaveScheduled.compareAndSet(false, true)) {
+                Schedulers.runAsync(this, this::drainConfigSaveQueue);
+            }
+        }
+    }
+
+    private void flushConfigToDisk() {
+        String serialized;
+        synchronized (configLock) {
+            configDirty.set(false);
+            serialized = getConfig().saveToString();
+        }
+        synchronized (configIoLock) {
+            try {
+                Path configPath = new File(getDataFolder(), "config.yml").toPath();
+                Path parent = configPath.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Files.writeString(configPath, serialized, StandardCharsets.UTF_8);
+            } catch (IOException exception) {
+                getLogger().warning("Failed to save config.yml: " + exception.getMessage());
+            }
         }
     }
 
@@ -192,43 +331,51 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public boolean isChatFeatureEnabled() {
-        return getConfig().getBoolean("chat", true);
+        return configSnapshot.chatEnabled();
     }
 
     public boolean isPlaceholderFeatureEnabled() {
-        return getConfig().getBoolean("placeholder", true);
+        return configSnapshot.placeholderEnabled();
     }
 
     public boolean isTabFeatureEnabled() {
-        return getConfig().getBoolean("tab.enabled", true);
+        return configSnapshot.tabEnabled();
     }
 
     public int getChatHeadSpacing() {
-        return resolveHeadSpacing("formatting.chat-head-spacing", "formatting.chat-head-space", 2);
+        return configSnapshot.chatHeadSpacing();
     }
 
     public boolean isChatHeadShadowEnabled() {
-        return getConfig().getBoolean("formatting.chat-head-shadow", true);
+        return configSnapshot.chatHeadShadow();
     }
 
     public int getTabHeadSpacing() {
-        return resolveHeadSpacing("formatting.tab-head-spacing", "formatting.tab-head-space", 2);
+        return configSnapshot.tabHeadSpacing();
     }
 
     public boolean isTabHeadShadowEnabled() {
-        return getConfig().getBoolean("formatting.tab-head-shadow", false);
+        return configSnapshot.tabHeadShadow();
     }
 
     public boolean isPremiumFeatureEnabled() {
-        return getConfig().getBoolean("premium.enabled", false);
+        return configSnapshot.premiumEnabled();
     }
 
     public String getPremiumMode() {
-        return getConfig().getString("premium.mode", "auto_permission");
+        return configSnapshot.premiumMode();
+    }
+
+    public boolean isPremiumDisableChatHeads() {
+        return configSnapshot.premiumDisableChatHeads();
+    }
+
+    public boolean isPremiumDisableTabHeads() {
+        return configSnapshot.premiumDisableTabHeads();
     }
 
     public String getLanguageFile() {
-        return getConfig().getString("language.file", "en-us.yml");
+        return configSnapshot.languageFile();
     }
 
     public List<String> getAvailableLanguageFiles() {
@@ -236,29 +383,19 @@ public final class AddHeads extends JavaPlugin {
     }
 
     public long getCacheRefreshIntervalSeconds() {
-        long seconds = getConfig().getLong("cache-refresh-interval-seconds", -1L);
-        if (seconds < 0L) {
-            seconds = getConfig().getLong("skin-refresh-interval-seconds", -1L);
-        }
-        if (seconds < 0L) {
-            seconds = getConfig().getLong("tab.refresh-interval-seconds", -1L);
-        }
-        if (seconds < 0L) {
-            long ticks = getConfig().getLong("skin-refresh-interval-ticks", 1200L);
-            seconds = Math.max(1L, Math.round(ticks / 20.0d));
-        }
-        if (seconds < 0L) {
-            seconds = 60L;
-        }
-        return Math.max(1L, seconds);
+        return configSnapshot.cacheRefreshIntervalSeconds();
     }
 
     public long getCacheRefreshIntervalTicks() {
         return getCacheRefreshIntervalSeconds() * 20L;
     }
 
+    public boolean isUpdateCheckEnabled() {
+        return configSnapshot.updateCheckEnabled();
+    }
+
     public long getUpdateCheckIntervalHours() {
-        return Math.max(1L, getConfig().getLong("update-check.interval-hours", 6L));
+        return configSnapshot.updateCheckIntervalHours();
     }
 
     public long getUpdateCheckIntervalTicks() {
@@ -657,7 +794,7 @@ public final class AddHeads extends JavaPlugin {
         if (preferenceService.hasChatPreference(playerId)) {
             return preferenceService.isChatEnabled(playerId);
         }
-        return !isPremiumSuppressed(player, "premium.disable-chat-heads");
+        return !isPremiumSuppressed(player, true);
     }
 
     private boolean isTabEnabledFor(org.bukkit.entity.Player player) {
@@ -668,17 +805,18 @@ public final class AddHeads extends JavaPlugin {
         if (preferenceService.hasTabPreference(playerId)) {
             return preferenceService.isTabEnabled(playerId);
         }
-        return !isPremiumSuppressed(player, "premium.disable-tab-heads");
+        return !isPremiumSuppressed(player, false);
     }
 
-    private boolean isPremiumSuppressed(org.bukkit.entity.Player player, String path) {
-        if (!getConfig().getBoolean("premium.enabled", false)) {
+    private boolean isPremiumSuppressed(org.bukkit.entity.Player player, boolean chat) {
+        ConfigSnapshot snapshot = configSnapshot;
+        if (!snapshot.premiumEnabled()) {
             return false;
         }
         if (!isPremiumPlayer(player)) {
             return false;
         }
-        return getConfig().getBoolean(path, false);
+        return chat ? snapshot.premiumDisableChatHeads() : snapshot.premiumDisableTabHeads();
     }
 
     public boolean isPremiumPlayerDetected(org.bukkit.entity.Player player) {
@@ -706,8 +844,9 @@ public final class AddHeads extends JavaPlugin {
         }
 
         if (!hadState || !previous) {
-            preferenceService.setChat(playerId, !getConfig().getBoolean("premium.disable-chat-heads", false));
-            preferenceService.setTab(playerId, !getConfig().getBoolean("premium.disable-tab-heads", false));
+            ConfigSnapshot snapshot = configSnapshot;
+            preferenceService.setChat(playerId, !snapshot.premiumDisableChatHeads());
+            preferenceService.setTab(playerId, !snapshot.premiumDisableTabHeads());
             refreshTabView(player);
         }
     }
@@ -717,8 +856,9 @@ public final class AddHeads extends JavaPlugin {
     }
 
     private boolean isPremiumPlayer(org.bukkit.entity.Player player) {
-        String mode = getConfig().getString("premium.mode", "auto_permission");
-        String permission = getConfig().getString("premium.permission", "addhead.premium");
+        ConfigSnapshot snapshot = configSnapshot;
+        String mode = snapshot.premiumMode();
+        String permission = snapshot.premiumPermission();
         boolean hasPermission = permission != null && !permission.isBlank() && player.hasPermission(permission);
 
         if ("permission".equalsIgnoreCase(mode)) {
@@ -877,8 +1017,96 @@ public final class AddHeads extends JavaPlugin {
     }
 
     private String prefix() {
-        String value = getConfig().getString("messages.prefix", "&b[AddHeads] &r");
-        return org.bukkit.ChatColor.translateAlternateColorCodes('&', value);
+        return configSnapshot.prefix();
+    }
+
+    private void refreshConfigSnapshot() {
+        synchronized (configLock) {
+            refreshConfigSnapshotLocked();
+        }
+    }
+
+    private void refreshConfigSnapshotLocked() {
+        org.bukkit.configuration.file.FileConfiguration config = getConfig();
+        long seconds = config.getLong("cache-refresh-interval-seconds", -1L);
+        if (seconds < 0L) {
+            seconds = config.getLong("skin-refresh-interval-seconds", -1L);
+        }
+        if (seconds < 0L) {
+            seconds = config.getLong("tab.refresh-interval-seconds", -1L);
+        }
+        if (seconds < 0L) {
+            long ticks = config.getLong("skin-refresh-interval-ticks", 1200L);
+            seconds = Math.max(1L, Math.round(ticks / 20.0d));
+        }
+        if (seconds < 0L) {
+            seconds = 60L;
+        }
+
+        String rawPrefix = config.getString("messages.prefix", "&b[AddHeads] &r");
+        String translatedPrefix = org.bukkit.ChatColor.translateAlternateColorCodes('&', rawPrefix != null ? rawPrefix : "&b[AddHeads] &r");
+
+        configSnapshot = new ConfigSnapshot(
+                config.getBoolean("chat", true),
+                config.getBoolean("placeholder", true),
+                config.getBoolean("tab.enabled", true),
+                resolveHeadSpacing("formatting.chat-head-spacing", "formatting.chat-head-space", 2),
+                config.getBoolean("formatting.chat-head-shadow", true),
+                resolveHeadSpacing("formatting.tab-head-spacing", "formatting.tab-head-space", 2),
+                config.getBoolean("formatting.tab-head-shadow", false),
+                config.getBoolean("premium.enabled", false),
+                config.getString("premium.mode", "auto_permission"),
+                config.getString("premium.permission", "addhead.premium"),
+                config.getBoolean("premium.disable-chat-heads", false),
+                config.getBoolean("premium.disable-tab-heads", true),
+                config.getString("language.file", "en-us.yml"),
+                translatedPrefix,
+                Math.max(1L, seconds),
+                config.getBoolean("update-check.enabled", true),
+                Math.max(1L, config.getLong("update-check.interval-hours", 6L))
+        );
+    }
+
+    private record ConfigSnapshot(
+            boolean chatEnabled,
+            boolean placeholderEnabled,
+            boolean tabEnabled,
+            int chatHeadSpacing,
+            boolean chatHeadShadow,
+            int tabHeadSpacing,
+            boolean tabHeadShadow,
+            boolean premiumEnabled,
+            String premiumMode,
+            String premiumPermission,
+            boolean premiumDisableChatHeads,
+            boolean premiumDisableTabHeads,
+            String languageFile,
+            String prefix,
+            long cacheRefreshIntervalSeconds,
+            boolean updateCheckEnabled,
+            long updateCheckIntervalHours
+    ) {
+        private static ConfigSnapshot defaults() {
+            return new ConfigSnapshot(
+                    true,
+                    true,
+                    true,
+                    2,
+                    true,
+                    2,
+                    false,
+                    false,
+                    "auto_permission",
+                    "addhead.premium",
+                    false,
+                    true,
+                    "en-us.yml",
+                    org.bukkit.ChatColor.translateAlternateColorCodes('&', "&b[AddHeads] &r"),
+                    60L,
+                    true,
+                    6L
+            );
+        }
     }
 
     private void refreshConfigDefaults() {

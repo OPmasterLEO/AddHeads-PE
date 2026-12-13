@@ -36,6 +36,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -54,6 +56,9 @@ public final class UpdateCheckerService {
     private final AddHeads plugin;
     private final HttpClient httpClient;
     private final ConcurrentHashMap<UUID, String> pendingDownloads = new ConcurrentHashMap<>();
+    private final Object lifecycleLock = new Object();
+    private final AtomicBoolean checkRunning = new AtomicBoolean(false);
+    private final AtomicInteger generation = new AtomicInteger(0);
     private volatile Schedulers.Handle task;
     private volatile UpdateState currentState;
 
@@ -65,35 +70,33 @@ public final class UpdateCheckerService {
                 .build();
     }
 
-    public synchronized void start() {
-        stop();
-        if (!isEnabled()) {
-            return;
-        }
+    public void start() {
+        synchronized (lifecycleLock) {
+            stop();
+            if (!isEnabled()) {
+                return;
+            }
 
-        long period = Math.max(20L, plugin.getUpdateCheckIntervalTicks());
-        task = Schedulers.runAsyncTimer(plugin, this::checkSafely, 40L, period);
-        Schedulers.runAsync(plugin, this::checkSafely);
+            long period = Math.max(20L, plugin.getUpdateCheckIntervalTicks());
+            task = Schedulers.runAsyncTimer(plugin, this::checkSafely, 40L, period);
+            Schedulers.runAsync(plugin, this::checkSafely);
+        }
     }
 
-    public synchronized void restart() {
-        stop();
-        if (!isEnabled()) {
-            return;
-        }
-
-        long period = Math.max(20L, plugin.getUpdateCheckIntervalTicks());
-        task = Schedulers.runAsyncTimer(plugin, this::checkSafely, 40L, period);
-        Schedulers.runAsync(plugin, this::checkSafely);
+    public void restart() {
+        start();
     }
 
-    public synchronized void stop() {
-        if (task != null) {
-            task.cancel();
-            task = null;
+    public void stop() {
+        synchronized (lifecycleLock) {
+            generation.incrementAndGet();
+            if (task != null) {
+                task.cancel();
+                task = null;
+            }
+            pendingDownloads.clear();
+            currentState = null;
         }
-        pendingDownloads.clear();
-        currentState = null;
     }
 
     public void checkSafely() {
@@ -104,36 +107,46 @@ public final class UpdateCheckerService {
         }
     }
 
-    public synchronized void checkNow() throws IOException, InterruptedException {
+    public void checkNow() throws IOException, InterruptedException {
         if (!isEnabled()) {
             return;
         }
-
-        VersionNumber currentVersion = VersionNumber.parse(plugin.getDescription().getVersion()).orElse(null);
-        if (currentVersion == null) {
-            plugin.getLogger().warning("Could not parse the current plugin version: " + plugin.getDescription().getVersion());
+        if (!checkRunning.compareAndSet(false, true)) {
             return;
         }
+        int activeGeneration = generation.get();
+        try {
+            VersionNumber currentVersion = VersionNumber.parse(plugin.getDescription().getVersion()).orElse(null);
+            if (currentVersion == null) {
+                plugin.getLogger().warning("Could not parse the current plugin version: " + plugin.getDescription().getVersion());
+                return;
+            }
 
-        UpdateCandidate github = fetchGitHubUpdate(currentVersion);
-        UpdateCandidate modrinth = fetchModrinthUpdate(currentVersion);
-        UpdateState discovered = new UpdateState(currentVersion, github, modrinth);
+            UpdateCandidate github = fetchGitHubUpdate(currentVersion);
+            UpdateCandidate modrinth = fetchModrinthUpdate(currentVersion);
+            if (generation.get() != activeGeneration || !isEnabled()) {
+                return;
+            }
+            UpdateState discovered = new UpdateState(currentVersion, github, modrinth);
 
-        if (!discovered.isActive()) {
-            currentState = null;
-            return;
+            if (!discovered.isActive()) {
+                currentState = null;
+                return;
+            }
+
+            UpdateState existing = currentState;
+            if (existing == null || !Objects.equals(existing.signature(), discovered.signature())) {
+                discovered = discovered.withFreshNotificationState();
+                currentState = discovered;
+                broadcastToEligiblePlayers(discovered);
+                return;
+            }
+
+            currentState = existing;
+            broadcastToEligiblePlayers(existing);
+        } finally {
+            checkRunning.set(false);
         }
-
-        UpdateState existing = currentState;
-        if (existing == null || !Objects.equals(existing.signature(), discovered.signature())) {
-            discovered = discovered.withFreshNotificationState();
-            currentState = discovered;
-            broadcastToEligiblePlayers(discovered);
-            return;
-        }
-
-        currentState = existing;
-        broadcastToEligiblePlayers(existing);
     }
 
     public void notifyPlayerIfPending(Player player) {
@@ -252,7 +265,7 @@ public final class UpdateCheckerService {
     }
 
     private boolean isEnabled() {
-        return plugin.getConfig().getBoolean("update-check.enabled", true);
+        return plugin.isUpdateCheckEnabled();
     }
 
     private UpdateCandidate fetchGitHubUpdate(VersionNumber currentVersion) throws IOException, InterruptedException {

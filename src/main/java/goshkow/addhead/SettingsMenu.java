@@ -3,7 +3,6 @@ package goshkow.addhead;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
-import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemFlag;
@@ -139,10 +138,14 @@ public final class SettingsMenu {
         }
 
         if (slot == SLOT_RELOAD && player.hasPermission("addhead.reload")) {
-            plugin.reloadPlugin();
-            player.sendMessage(plugin.message("settings.feedback.reloaded"));
-            playMenuSound(player);
-            reopenLater(player);
+            plugin.reloadPlugin(() -> Schedulers.runFor(plugin, player, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                player.sendMessage(plugin.message("settings.feedback.reloaded"));
+                playMenuSound(player);
+                open(player);
+            }));
             return true;
         }
 
@@ -178,9 +181,7 @@ public final class SettingsMenu {
                 return;
             }
 
-            FileConfiguration config = plugin.getConfig();
-            config.set("cache-refresh-interval-seconds", seconds);
-            plugin.saveConfig();
+            plugin.setConfigValueAsync("cache-refresh-interval-seconds", seconds);
             plugin.restartSkinService();
             player.sendMessage(plugin.message("settings.feedback.cache-refresh-set", java.util.Map.of("value", String.valueOf(seconds))));
             playMenuSound(player);
@@ -198,12 +199,15 @@ public final class SettingsMenu {
         int index = files.indexOf(current);
         String next = files.get(index >= 0 ? (index + 1) % files.size() : 0);
 
-        plugin.getConfig().set("language.file", next);
-        plugin.saveConfig();
-        plugin.reloadLanguage();
-        player.sendMessage(plugin.message("settings.feedback.language-changed", java.util.Map.of("value", stripExtension(next))));
-        playMenuSound(player);
-        reopenLater(player);
+        plugin.setConfigValueAsync("language.file", next);
+        plugin.reloadLanguageAsync(() -> Schedulers.runFor(plugin, player, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            player.sendMessage(plugin.message("settings.feedback.language-changed", java.util.Map.of("value", stripExtension(next))));
+            playMenuSound(player);
+            open(player);
+        }));
     }
 
     private void cyclePremiumMode(Player player) {
@@ -212,8 +216,7 @@ public final class SettingsMenu {
         int index = modes.indexOf(current);
         String next = modes.get(index >= 0 ? (index + 1) % modes.size() : 0);
 
-        plugin.getConfig().set("premium.mode", next);
-        plugin.saveConfig();
+        plugin.setConfigValueAsync("premium.mode", next);
         for (Player online : Bukkit.getOnlinePlayers()) {
             Schedulers.runFor(plugin, online, () -> {
                 if (online.isOnline()) {
@@ -227,10 +230,7 @@ public final class SettingsMenu {
     }
 
     private void toggleBooleanSetting(Player player, String path, String enabledKey, String disabledKey, boolean trueMeansEnabled) {
-        FileConfiguration config = plugin.getConfig();
-        boolean next = !config.getBoolean(path, false);
-        config.set(path, next);
-        plugin.saveConfig();
+        boolean next = plugin.toggleConfigBooleanAsync(path, false);
         if ("premium.enabled".equals(path) && next) {
             for (Player online : Bukkit.getOnlinePlayers()) {
             Schedulers.runFor(plugin, online, () -> {
@@ -309,11 +309,11 @@ public final class SettingsMenu {
         }
         inventory.setItem(SLOT_PREMIUM_MODE, item(Material.COMPARATOR, premiumLabel(plugin.getLanguageManager().get("settings.menu.premium-mode"), premiumModeActive), premiumModeLore));
 
-        boolean premiumChatEnabled = !plugin.getConfig().getBoolean("premium.disable-chat-heads", false);
+        boolean premiumChatEnabled = !plugin.isPremiumDisableChatHeads();
         inventory.setItem(SLOT_PREMIUM_CHAT, item(premiumChatEnabled ? ENABLED_MATERIAL : DISABLED_MATERIAL,
                 premiumLabel(plugin.getLanguageManager().get("settings.menu.premium-chat"), premiumFeatureEnabled), premiumToggleLore(premiumChatEnabled, premiumFeatureEnabled)));
 
-        boolean premiumTabEnabled = !plugin.getConfig().getBoolean("premium.disable-tab-heads", false);
+        boolean premiumTabEnabled = !plugin.isPremiumDisableTabHeads();
         inventory.setItem(SLOT_PREMIUM_TAB, item(premiumTabEnabled ? ENABLED_MATERIAL : DISABLED_MATERIAL,
                 premiumLabel(plugin.getLanguageManager().get("settings.menu.premium-tab"), premiumFeatureEnabled), premiumToggleLore(premiumTabEnabled, premiumFeatureEnabled)));
 

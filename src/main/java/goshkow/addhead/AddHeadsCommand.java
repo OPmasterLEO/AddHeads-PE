@@ -30,9 +30,13 @@ public final class AddHeadsCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
 
-            plugin.reloadPlugin();
-            sender.sendMessage(plugin.message("command.reload.success"));
-            playCommandSound(sender);
+            plugin.reloadPlugin(() -> Schedulers.runFor(plugin, sender, () -> {
+                if (sender instanceof Player player && !player.isOnline()) {
+                    return;
+                }
+                sender.sendMessage(plugin.message("command.reload.success"));
+                playCommandSound(sender);
+            }));
             return true;
         }
 

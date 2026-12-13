@@ -28,23 +28,26 @@ public final class AsyncChatListener implements Listener {
         if (!plugin.isChatFeatureEnabled()) {
             return;
         }
+        java.util.UUID senderId = event.getPlayer().getUniqueId();
+        String senderName = event.getPlayer().getName();
+        skinService.refreshLater(senderId, senderName, 1L);
+        skinService.refreshLater(senderId, senderName, 20L);
+        skinService.refreshLater(senderId, senderName, 60L);
+
+        Component headPrefix = Utils.createHeadPrefix(
+                skinService,
+                senderId,
+                senderName,
+                plugin.getChatHeadSpacing(),
+                plugin.isChatHeadShadowEnabled()
+        );
         ChatRenderer currentRenderer = event.renderer();
         event.renderer((source, sourceDisplayName, message, viewer) -> {
-            skinService.refreshLater(source.getUniqueId(), source.getName(), 1L);
-            skinService.refreshLater(source.getUniqueId(), source.getName(), 20L);
-            skinService.refreshLater(source.getUniqueId(), source.getName(), 60L);
             Component rendered = currentRenderer.render(source, sourceDisplayName, message, viewer);
             if (!plugin.shouldRenderChatHeadFor(viewer)) {
                 return rendered;
             }
-            return Utils.prependHead(
-                    skinService,
-                    rendered,
-                    source.getUniqueId(),
-                    source.getName(),
-                    plugin.getChatHeadSpacing(),
-                    plugin.isChatHeadShadowEnabled()
-            );
+            return headPrefix.append(rendered);
         });
     }
 }

@@ -48,13 +48,17 @@ public final class Utils {
         return prependHead(skinService, message, playerId, playerName, appendSpace ? 2 : 0, true);
     }
 
-    public static Component prependHead(SkinService skinService, Component message, UUID playerId, String playerName, int separatorCount, boolean shadowEnabled) {
+    public static Component createHeadPrefix(SkinService skinService, UUID playerId, String playerName, int separatorCount, boolean shadowEnabled) {
         Component builder = Component.empty()
                 .append(createHeadComponent(skinService, playerId, playerName, shadowEnabled));
         if (separatorCount > 0) {
             builder = builder.append(headSeparator(separatorCount));
         }
-        return builder.append(message);
+        return builder;
+    }
+
+    public static Component prependHead(SkinService skinService, Component message, UUID playerId, String playerName, int separatorCount, boolean shadowEnabled) {
+        return createHeadPrefix(skinService, playerId, playerName, separatorCount, shadowEnabled).append(message);
     }
 
     public static Component prependTabHead(SkinService skinService, Component message, UUID playerId, String playerName, int separatorCount, boolean shadowEnabled) {
@@ -159,6 +163,13 @@ public final class Utils {
             return playerName;
         }
         if (playerId != null) {
+            Player online = Bukkit.getPlayer(playerId);
+            if (online != null) {
+                String onlineName = online.getName();
+                if (onlineName != null && !onlineName.isBlank()) {
+                    return onlineName;
+                }
+            }
             String offlineName = Bukkit.getOfflinePlayer(playerId).getName();
             if (offlineName != null && !offlineName.isBlank()) {
                 return offlineName;

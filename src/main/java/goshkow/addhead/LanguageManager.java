@@ -34,37 +34,52 @@ public final class LanguageManager {
     );
 
     private final Plugin plugin;
+    private final Object ioLock = new Object();
     private volatile YamlConfiguration languageConfig;
     private volatile String currentLanguageFile = "en-us.yml";
+    private volatile List<String> cachedLanguageFiles = List.of("en-us.yml");
 
     public LanguageManager(Plugin plugin) {
         this.plugin = plugin;
     }
 
     public void reload(String languageFileName) {
-        for (String bundled : BUNDLED_LANGUAGE_FILES) {
-            ensureLanguageFile(bundled);
-        }
-
-        String selected = languageFileName == null || languageFileName.isBlank() ? "en-us.yml" : languageFileName;
-        File folder = new File(plugin.getDataFolder(), "languages");
-        File file = new File(folder, selected);
-        if (!file.isFile()) {
-            plugin.getLogger().warning("Language file " + selected + " was not found. Falling back to en-us.yml.");
-            file = new File(folder, "en-us.yml");
-        }
-
-        YamlConfiguration loaded = YamlConfiguration.loadConfiguration(file);
-        YamlConfiguration englishTemplate = loadBundledTemplate("en-us.yml");
-        if (englishTemplate != null && mergeMissingKeys(loaded, englishTemplate)) {
-            try {
-                loaded.save(file);
-            } catch (Exception exception) {
-                plugin.getLogger().warning("Failed to update language file " + file.getName() + ": " + exception.getMessage());
+        synchronized (ioLock) {
+            for (String bundled : BUNDLED_LANGUAGE_FILES) {
+                ensureLanguageFile(bundled);
             }
+
+            String selected = languageFileName == null || languageFileName.isBlank() ? "en-us.yml" : languageFileName;
+            File folder = new File(plugin.getDataFolder(), "languages");
+            File file = new File(folder, selected);
+            if (!file.isFile()) {
+                plugin.getLogger().warning("Language file " + selected + " was not found. Falling back to en-us.yml.");
+                file = new File(folder, "en-us.yml");
+            }
+
+            YamlConfiguration loaded = YamlConfiguration.loadConfiguration(file);
+            YamlConfiguration englishTemplate = loadBundledTemplate("en-us.yml");
+            if (englishTemplate != null && mergeMissingKeys(loaded, englishTemplate)) {
+                try {
+                    loaded.save(file);
+                } catch (Exception exception) {
+                    plugin.getLogger().warning("Failed to update language file " + file.getName() + ": " + exception.getMessage());
+                }
+            }
+            String resolvedFileName = file.getName();
+            currentLanguageFile = resolvedFileName;
+            languageConfig = loaded;
+            cachedLanguageFiles = scanAvailableLanguageFiles(folder, resolvedFileName);
         }
-        currentLanguageFile = file.getName();
-        languageConfig = loaded;
+    }
+
+    public void reloadAsync(String languageFileName, Runnable onComplete) {
+        Schedulers.runAsync(plugin, () -> {
+            reload(languageFileName);
+            if (onComplete != null) {
+                onComplete.run();
+            }
+        });
     }
 
     public String getCurrentLanguageFile() {
@@ -72,9 +87,16 @@ public final class LanguageManager {
     }
 
     public List<String> getAvailableLanguageFiles() {
-        File folder = new File(plugin.getDataFolder(), "languages");
+        List<String> cached = cachedLanguageFiles;
+        if (cached != null && !cached.isEmpty()) {
+            return cached;
+        }
+        return List.of(currentLanguageFile);
+    }
+
+    private List<String> scanAvailableLanguageFiles(File folder, String activeFile) {
         if (!folder.isDirectory()) {
-            return List.of(currentLanguageFile);
+            return List.of(activeFile);
         }
 
         List<String> result = new ArrayList<>();
@@ -88,11 +110,11 @@ public final class LanguageManager {
         }
 
         if (result.isEmpty()) {
-            return List.of(currentLanguageFile);
+            return List.of(activeFile);
         }
 
-        if (!result.contains(currentLanguageFile)) {
-            result.add(0, currentLanguageFile);
+        if (!result.contains(activeFile)) {
+            result.add(0, activeFile);
         }
 
         return Collections.unmodifiableList(result);

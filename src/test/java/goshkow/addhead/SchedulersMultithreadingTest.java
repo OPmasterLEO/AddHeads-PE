@@ -1,10 +1,14 @@
 package goshkow.addhead;
 
+import io.papermc.paper.chat.ChatRenderer;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 import java.nio.file.Path;
@@ -35,6 +40,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -195,5 +201,39 @@ class SchedulersMultithreadingTest {
         assertFalse(reloaded.isChatEnabled(ids[1]));
         assertTrue(reloaded.isTabEnabled(ids[1]));
         assertFalse(reloaded.isPremiumState(ids[1]));
+    }
+
+    @Test
+    void asyncChatListenerSchedulesSkinRefreshOncePerMessageNotPerViewer() {
+        AddHeads addHeads = mock(AddHeads.class);
+        SkinService skinService = mock(SkinService.class);
+        Player sender = mock(Player.class);
+        UUID senderId = UUID.randomUUID();
+        when(sender.getUniqueId()).thenReturn(senderId);
+        when(sender.getName()).thenReturn("Notch");
+        when(addHeads.isChatFeatureEnabled()).thenReturn(true);
+        when(addHeads.getChatHeadSpacing()).thenReturn(2);
+        when(addHeads.isChatHeadShadowEnabled()).thenReturn(true);
+        when(addHeads.shouldRenderChatHeadFor(any(Audience.class))).thenReturn(true);
+
+        AsyncChatEvent event = mock(AsyncChatEvent.class);
+        when(event.getPlayer()).thenReturn(sender);
+        when(event.renderer()).thenReturn((source, displayName, message, viewer) -> message);
+
+        AsyncChatListener listener = new AsyncChatListener(addHeads, skinService);
+        listener.onChat(event);
+
+        ArgumentCaptor<ChatRenderer> rendererCaptor = ArgumentCaptor.forClass(ChatRenderer.class);
+        verify(event).renderer(rendererCaptor.capture());
+
+        ChatRenderer wrapped = rendererCaptor.getValue();
+        for (int i = 0; i < 20; i++) {
+            wrapped.render(sender, Component.text("Notch"), Component.text("hello"), mock(Audience.class));
+        }
+
+        verify(skinService, times(1)).refreshLater(senderId, "Notch", 1L);
+        verify(skinService, times(1)).refreshLater(senderId, "Notch", 20L);
+        verify(skinService, times(1)).refreshLater(senderId, "Notch", 60L);
+        verify(skinService, times(1)).getTexture(senderId, "Notch");
     }
 }
