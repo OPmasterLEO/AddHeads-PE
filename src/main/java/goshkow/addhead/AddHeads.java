@@ -350,6 +350,10 @@ public final class AddHeads extends JavaPlugin {
         return configSnapshot.chatHeadShadow();
     }
 
+    public boolean isConsoleChatHeadEnabled() {
+        return configSnapshot.consoleChatHead();
+    }
+
     public int getTabHeadSpacing() {
         return configSnapshot.tabHeadSpacing();
     }
@@ -462,14 +466,14 @@ public final class AddHeads extends JavaPlugin {
 
     public boolean shouldRenderChatHeadFor(net.kyori.adventure.audience.Audience viewer) {
         if (!(viewer instanceof org.bukkit.entity.Player player)) {
-            return true;
+            return isChatFeatureEnabled() && isConsoleChatHeadEnabled();
         }
         return isChatFeatureEnabled() && isChatEnabledFor(player);
     }
 
     public boolean shouldRenderChatHeadFor(org.bukkit.command.CommandSender viewer) {
         if (!(viewer instanceof org.bukkit.entity.Player player)) {
-            return true;
+            return isChatFeatureEnabled() && isConsoleChatHeadEnabled();
         }
         return isChatFeatureEnabled() && isChatEnabledFor(player);
     }
@@ -1052,6 +1056,7 @@ public final class AddHeads extends JavaPlugin {
                 config.getBoolean("tab.enabled", true),
                 resolveHeadSpacing("formatting.chat-head-spacing", "formatting.chat-head-space", 2),
                 config.getBoolean("formatting.chat-head-shadow", true),
+                config.getBoolean("formatting.console-chat-head", false),
                 resolveHeadSpacing("formatting.tab-head-spacing", "formatting.tab-head-space", 2),
                 config.getBoolean("formatting.tab-head-shadow", false),
                 config.getBoolean("premium.enabled", false),
@@ -1073,6 +1078,7 @@ public final class AddHeads extends JavaPlugin {
             boolean tabEnabled,
             int chatHeadSpacing,
             boolean chatHeadShadow,
+            boolean consoleChatHead,
             int tabHeadSpacing,
             boolean tabHeadShadow,
             boolean premiumEnabled,
@@ -1093,6 +1099,7 @@ public final class AddHeads extends JavaPlugin {
                     true,
                     2,
                     true,
+                    false,
                     2,
                     false,
                     false,

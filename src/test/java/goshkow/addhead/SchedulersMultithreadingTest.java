@@ -236,4 +236,33 @@ class SchedulersMultithreadingTest {
         verify(skinService, times(1)).refreshLater(senderId, "Notch", 60L);
         verify(skinService, times(1)).getTexture(senderId, "Notch");
     }
+
+    @Test
+    void asyncChatListenerSkipsHeadPrefixForConsoleWhenDisabled() {
+        AddHeads addHeads = mock(AddHeads.class);
+        SkinService skinService = mock(SkinService.class);
+        Player sender = mock(Player.class);
+        UUID senderId = UUID.randomUUID();
+        Audience console = mock(Audience.class);
+        when(sender.getUniqueId()).thenReturn(senderId);
+        when(sender.getName()).thenReturn("Notch");
+        when(addHeads.isChatFeatureEnabled()).thenReturn(true);
+        when(addHeads.getChatHeadSpacing()).thenReturn(2);
+        when(addHeads.isChatHeadShadowEnabled()).thenReturn(true);
+        when(addHeads.shouldRenderChatHeadFor(console)).thenReturn(false);
+
+        Component original = Component.text("hello");
+        AsyncChatEvent event = mock(AsyncChatEvent.class);
+        when(event.getPlayer()).thenReturn(sender);
+        when(event.renderer()).thenReturn((source, displayName, message, viewer) -> message);
+
+        AsyncChatListener listener = new AsyncChatListener(addHeads, skinService);
+        listener.onChat(event);
+
+        ArgumentCaptor<ChatRenderer> rendererCaptor = ArgumentCaptor.forClass(ChatRenderer.class);
+        verify(event).renderer(rendererCaptor.capture());
+
+        Component consoleOutput = rendererCaptor.getValue().render(sender, Component.text("Notch"), original, console);
+        org.junit.jupiter.api.Assertions.assertEquals(original, consoleOutput);
+    }
 }

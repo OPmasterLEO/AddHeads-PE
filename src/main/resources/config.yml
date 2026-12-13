@@ -19,6 +19,9 @@ formatting:
   chat-head-spacing: 2
   # Keep enabled unless you want the head to use vanilla text shadow in chat.
   chat-head-shadow: true
+  # Render the chat head component in the server console.
+  # Keep false to hide the "[player's head]" fallback prefix from console logs; set to true to include it.
+  console-chat-head: false
   # Amount of invisible spacing symbols after the built-in tab head. 0 disables the offset.
   tab-head-spacing: 2
   # Recommended: false. Disabling the shadow makes the player-list head look more vanilla.
