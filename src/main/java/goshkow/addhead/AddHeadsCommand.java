@@ -162,7 +162,11 @@ public final class AddHeadsCommand implements CommandExecutor, TabCompleter {
 
     private void playCommandSound(CommandSender sender) {
         if (sender instanceof Player player) {
-            player.playSound(player.getEyeLocation(), Sound.UI_BUTTON_CLICK, SoundCategory.MASTER, 0.35f, 1.2f);
+            Schedulers.runForIfNeeded(plugin, player, () -> {
+                if (player.isOnline()) {
+                    player.playSound(player.getEyeLocation(), Sound.UI_BUTTON_CLICK, SoundCategory.MASTER, 0.35f, 1.2f);
+                }
+            });
         }
     }
 }

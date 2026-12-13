@@ -34,8 +34,8 @@ public final class LanguageManager {
     );
 
     private final Plugin plugin;
-    private YamlConfiguration languageConfig;
-    private String currentLanguageFile = "en-us.yml";
+    private volatile YamlConfiguration languageConfig;
+    private volatile String currentLanguageFile = "en-us.yml";
 
     public LanguageManager(Plugin plugin) {
         this.plugin = plugin;
@@ -54,16 +54,17 @@ public final class LanguageManager {
             file = new File(folder, "en-us.yml");
         }
 
-        currentLanguageFile = file.getName();
-        languageConfig = YamlConfiguration.loadConfiguration(file);
+        YamlConfiguration loaded = YamlConfiguration.loadConfiguration(file);
         YamlConfiguration englishTemplate = loadBundledTemplate("en-us.yml");
-        if (englishTemplate != null && mergeMissingKeys(languageConfig, englishTemplate)) {
+        if (englishTemplate != null && mergeMissingKeys(loaded, englishTemplate)) {
             try {
-                languageConfig.save(file);
+                loaded.save(file);
             } catch (Exception exception) {
                 plugin.getLogger().warning("Failed to update language file " + file.getName() + ": " + exception.getMessage());
             }
         }
+        currentLanguageFile = file.getName();
+        languageConfig = loaded;
     }
 
     public String getCurrentLanguageFile() {
@@ -98,10 +99,11 @@ public final class LanguageManager {
     }
 
     public String get(String key) {
-        if (languageConfig == null) {
+        YamlConfiguration config = languageConfig;
+        if (config == null) {
             return key;
         }
-        return colorize(languageConfig.getString(key, key));
+        return colorize(config.getString(key, key));
     }
 
     public String get(String key, Map<String, String> placeholders) {

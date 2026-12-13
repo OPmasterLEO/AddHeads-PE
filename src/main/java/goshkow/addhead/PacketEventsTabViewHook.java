@@ -275,7 +275,7 @@ public final class PacketEventsTabViewHook {
         return new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(
                 profile,
                 true,
-                target.getPing(),
+                resolvePing(target),
                 resolveGameMode(target),
                 display,
                 null,
@@ -298,7 +298,7 @@ public final class PacketEventsTabViewHook {
                 display,
                 profile,
                 resolveGameMode(target),
-                target.getPing()
+                resolvePing(target)
         );
     }
 
@@ -387,6 +387,9 @@ public final class PacketEventsTabViewHook {
     }
 
     private UserProfile buildUserProfile(Player target) {
+        if (usesPlayerInfoUpdate()) {
+            return new UserProfile(target.getUniqueId(), target.getName());
+        }
         List<TextureProperty> properties = new ArrayList<>();
         PlayerProfile playerProfile = target.getPlayerProfile();
         if (playerProfile != null) {
@@ -399,7 +402,17 @@ public final class PacketEventsTabViewHook {
         return new UserProfile(target.getUniqueId(), target.getName(), properties);
     }
 
+    private int resolvePing(Player target) {
+        if (target == null || (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target))) {
+            return 0;
+        }
+        return target.getPing();
+    }
+
     private GameMode resolveGameMode(Player target) {
+        if (target == null || (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target))) {
+            return GameMode.defaultGameMode();
+        }
         org.bukkit.GameMode bukkitGameMode = target.getGameMode();
         if (bukkitGameMode == null) {
             return GameMode.defaultGameMode();
@@ -414,6 +427,13 @@ public final class PacketEventsTabViewHook {
     }
 
     private Component resolveBaseComponent(Player target) {
+        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(target)) {
+            Component known = plugin.getKnownTabBaseName(target.getUniqueId());
+            if (known != null) {
+                return known;
+            }
+            return Component.text(target.getName());
+        }
         Component current = target.playerListName();
         if (current != null) {
             return current;
@@ -495,7 +515,7 @@ public final class PacketEventsTabViewHook {
     }
 
     private Component resolveTeamFormattedBase(Player viewer, Player target) {
-        if (viewer == null || target == null || Schedulers.isFolia()) {
+        if (viewer == null || target == null || Schedulers.isRegionized()) {
             return null;
         }
 

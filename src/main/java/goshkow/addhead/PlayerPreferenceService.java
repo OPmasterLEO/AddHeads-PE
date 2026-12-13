@@ -1,93 +1,202 @@
 package goshkow.addhead;
 
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.Plugin;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Stores per-player visibility preferences for AddHeads features.
- */
 public final class PlayerPreferenceService {
 
+    private final Plugin plugin;
     private final File file;
-    private YamlConfiguration config;
+    private final Object ioLock = new Object();
+    private final ConcurrentMap<UUID, Boolean> chatPreferences = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Boolean> tabPreferences = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Boolean> premiumStates = new ConcurrentHashMap<>();
+    private final AtomicBoolean saveScheduled = new AtomicBoolean(false);
+    private final AtomicBoolean dirty = new AtomicBoolean(false);
 
     public PlayerPreferenceService(Plugin plugin) {
+        this.plugin = plugin;
         this.file = new File(plugin.getDataFolder(), "preferences.yml");
     }
 
     public void load() {
-        config = YamlConfiguration.loadConfiguration(file);
+        synchronized (ioLock) {
+            YamlConfiguration loaded = YamlConfiguration.loadConfiguration(file);
+            chatPreferences.clear();
+            tabPreferences.clear();
+            premiumStates.clear();
+
+            ConfigurationSection players = loaded.getConfigurationSection("players");
+            if (players == null) {
+                return;
+            }
+            for (String key : players.getKeys(false)) {
+                UUID playerId;
+                try {
+                    playerId = UUID.fromString(key);
+                } catch (IllegalArgumentException ignored) {
+                    continue;
+                }
+                ConfigurationSection section = players.getConfigurationSection(key);
+                if (section == null) {
+                    continue;
+                }
+                if (section.contains("chat")) {
+                    chatPreferences.put(playerId, section.getBoolean("chat", true));
+                }
+                if (section.contains("tab")) {
+                    tabPreferences.put(playerId, section.getBoolean("tab", true));
+                }
+                if (section.contains("premium")) {
+                    premiumStates.put(playerId, section.getBoolean("premium", false));
+                }
+            }
+        }
     }
 
     public void save() {
-        try {
-            config.save(file);
-        } catch (IOException ignored) {
+        synchronized (ioLock) {
+            dirty.set(false);
+            YamlConfiguration snapshot = new YamlConfiguration();
+            Set<UUID> allPlayers = new HashSet<>();
+            allPlayers.addAll(chatPreferences.keySet());
+            allPlayers.addAll(tabPreferences.keySet());
+            allPlayers.addAll(premiumStates.keySet());
+
+            for (UUID playerId : allPlayers) {
+                Boolean chat = chatPreferences.get(playerId);
+                if (chat != null) {
+                    snapshot.set(path(playerId, "chat"), chat);
+                }
+                Boolean tab = tabPreferences.get(playerId);
+                if (tab != null) {
+                    snapshot.set(path(playerId, "tab"), tab);
+                }
+                Boolean premium = premiumStates.get(playerId);
+                if (premium != null) {
+                    snapshot.set(path(playerId, "premium"), premium);
+                }
+            }
+
+            try {
+                File parent = file.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                snapshot.save(file);
+            } catch (IOException ignored) {
+            }
         }
     }
 
     public boolean hasChatPreference(UUID playerId) {
-        return config.contains(path(playerId, "chat"));
+        return playerId != null && chatPreferences.containsKey(playerId);
     }
 
     public boolean hasTabPreference(UUID playerId) {
-        return config.contains(path(playerId, "tab"));
+        return playerId != null && tabPreferences.containsKey(playerId);
     }
 
     public boolean hasPremiumState(UUID playerId) {
-        return config.contains(path(playerId, "premium"));
+        return playerId != null && premiumStates.containsKey(playerId);
     }
 
     public boolean isPremiumState(UUID playerId) {
-        return config.getBoolean(path(playerId, "premium"), false);
+        return playerId != null && Boolean.TRUE.equals(premiumStates.get(playerId));
     }
 
     public boolean isChatEnabled(UUID playerId) {
-        return config.getBoolean(path(playerId, "chat"), true);
+        if (playerId == null) {
+            return true;
+        }
+        return chatPreferences.getOrDefault(playerId, true);
     }
 
     public boolean isTabEnabled(UUID playerId) {
-        return config.getBoolean(path(playerId, "tab"), true);
+        if (playerId == null) {
+            return true;
+        }
+        return tabPreferences.getOrDefault(playerId, true);
     }
 
     public boolean setChat(UUID playerId, boolean value) {
-        config.set(path(playerId, "chat"), value);
-        save();
+        if (playerId != null) {
+            chatPreferences.put(playerId, value);
+            scheduleSave();
+        }
         return value;
     }
 
     public boolean setTab(UUID playerId, boolean value) {
-        config.set(path(playerId, "tab"), value);
-        save();
+        if (playerId != null) {
+            tabPreferences.put(playerId, value);
+            scheduleSave();
+        }
         return value;
     }
 
     public boolean toggleChat(UUID playerId, boolean currentValue) {
         boolean next = !currentValue;
-        config.set(path(playerId, "chat"), next);
-        save();
-        return next;
+        return setChat(playerId, next);
     }
 
     public boolean toggleTab(UUID playerId, boolean currentValue) {
         boolean next = !currentValue;
-        config.set(path(playerId, "tab"), next);
-        save();
-        return next;
+        return setTab(playerId, next);
     }
 
     public void setPremiumState(UUID playerId, boolean premium) {
-        config.set(path(playerId, "premium"), premium);
-        save();
+        if (playerId != null) {
+            premiumStates.put(playerId, premium);
+            scheduleSave();
+        }
     }
 
     public void clearPremiumState(UUID playerId) {
-        config.set(path(playerId, "premium"), null);
-        save();
+        if (playerId != null && premiumStates.remove(playerId) != null) {
+            scheduleSave();
+        }
+    }
+
+    private void scheduleSave() {
+        dirty.set(true);
+        if (plugin == null || !plugin.isEnabled()) {
+            save();
+            return;
+        }
+        if (!saveScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        Schedulers.runAsync(plugin, () -> {
+            try {
+                while (dirty.get()) {
+                    save();
+                }
+            } finally {
+                saveScheduled.set(false);
+                if (dirty.get() && plugin.isEnabled() && saveScheduled.compareAndSet(false, true)) {
+                    Schedulers.runAsync(plugin, () -> {
+                        try {
+                            while (dirty.get()) {
+                                save();
+                            }
+                        } finally {
+                            saveScheduled.set(false);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private String path(UUID playerId, String key) {

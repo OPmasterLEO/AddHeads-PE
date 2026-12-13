@@ -51,7 +51,7 @@ public final class SettingsMenu {
         if (player == null) {
             return;
         }
-        if (Schedulers.isFolia() && !Bukkit.isOwnedByCurrentRegion(player)) {
+        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
             Schedulers.runFor(plugin, player, () -> open(player));
             return;
         }
@@ -214,7 +214,13 @@ public final class SettingsMenu {
 
         plugin.getConfig().set("premium.mode", next);
         plugin.saveConfig();
-        Bukkit.getOnlinePlayers().forEach(plugin::syncPremiumDefaults);
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            Schedulers.runFor(plugin, online, () -> {
+                if (online.isOnline()) {
+                    plugin.syncPremiumDefaults(online);
+                }
+            });
+        }
         player.sendMessage(plugin.message("settings.feedback.premium-mode", java.util.Map.of("value", premiumModeLabel(next))));
         playMenuSound(player);
         reopenLater(player);
@@ -226,7 +232,13 @@ public final class SettingsMenu {
         config.set(path, next);
         plugin.saveConfig();
         if ("premium.enabled".equals(path) && next) {
-            Bukkit.getOnlinePlayers().forEach(plugin::syncPremiumDefaults);
+            for (Player online : Bukkit.getOnlinePlayers()) {
+            Schedulers.runFor(plugin, online, () -> {
+                if (online.isOnline()) {
+                    plugin.syncPremiumDefaults(online);
+                }
+            });
+        }
         }
         boolean enabled = trueMeansEnabled ? next : !next;
         player.sendMessage(plugin.message(enabled ? enabledKey : disabledKey));

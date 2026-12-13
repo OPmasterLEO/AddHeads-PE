@@ -234,13 +234,19 @@ public final class UpdateCheckerService {
             if (currentState != state) {
                 return;
             }
+            Component message = buildMessage(state);
             for (Player player : Bukkit.getOnlinePlayers()) {
-                if (!plugin.shouldReceiveUpdateNotifications(player)) {
-                    continue;
-                }
-                if (state.markNotified(player.getUniqueId())) {
-                    player.sendMessage(buildMessage(state));
-                }
+                Schedulers.runFor(plugin, player, () -> {
+                    if (!player.isOnline() || currentState != state) {
+                        return;
+                    }
+                    if (!plugin.shouldReceiveUpdateNotifications(player)) {
+                        return;
+                    }
+                    if (state.markNotified(player.getUniqueId())) {
+                        player.sendMessage(message);
+                    }
+                });
             }
         });
     }
@@ -504,7 +510,7 @@ public final class UpdateCheckerService {
 
     private void reply(CommandSender sender, Component message) {
         String plain = PlainTextComponentSerializer.plainText().serialize(message);
-        Schedulers.runGlobal(plugin, () -> sender.sendMessage(plain));
+        Schedulers.runFor(plugin, sender, () -> sender.sendMessage(plain));
     }
 
     private Component buildMessage(UpdateState state) {

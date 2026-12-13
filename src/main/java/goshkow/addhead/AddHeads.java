@@ -129,6 +129,7 @@ public final class AddHeads extends JavaPlugin {
             tabApiBridge = null;
         }
         restoreAllTabListNames();
+        Schedulers.cancelAll(this);
         if (preferenceService != null) {
             preferenceService.save();
         }
@@ -161,11 +162,20 @@ public final class AddHeads extends JavaPlugin {
             scheduleTabReload();
         }
         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-            captureTabBaseName(player);
-            syncPremiumDefaults(player);
+            Schedulers.runFor(this, player, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                captureTabBaseName(player);
+                syncPremiumDefaults(player);
+            });
         }
         refreshAllTabListNames();
-        Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent());
+        if (Schedulers.isRegionized() && !Schedulers.isGlobalTickThread()) {
+            Schedulers.runGlobal(this, () -> Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent()));
+        } else {
+            Bukkit.getPluginManager().callEvent(new AddHeadsReloadEvent());
+        }
     }
 
     public void reloadLanguage() {
@@ -335,6 +345,10 @@ public final class AddHeads extends JavaPlugin {
         if (player == null) {
             return;
         }
+        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
+            Schedulers.runFor(this, player, () -> captureTabBaseName(player));
+            return;
+        }
         UUID playerId = player.getUniqueId();
         Component stored = readStoredTabBaseName(player);
         if (stored != null) {
@@ -361,9 +375,7 @@ public final class AddHeads extends JavaPlugin {
         if (player == null) {
             return;
         }
-        if (Schedulers.isFolia() && !Bukkit.isOwnedByCurrentRegion(player)) {
-            // Folia only allows a player's player-list entry to be written from
-            // the region thread that owns that player.
+        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
             Schedulers.runFor(this, player, () -> refreshTabListName(player));
             return;
         }
@@ -415,7 +427,11 @@ public final class AddHeads extends JavaPlugin {
         if (player == null) {
             return;
         }
-        Schedulers.runGlobalLater(this, () -> refreshTabListName(player), Math.max(0L, delayTicks));
+        Schedulers.runForLater(this, player, () -> {
+            if (player.isOnline()) {
+                refreshTabListName(player);
+            }
+        }, Math.max(0L, delayTicks));
     }
 
     public void refreshTabView(org.bukkit.entity.Player viewer) {
@@ -437,7 +453,11 @@ public final class AddHeads extends JavaPlugin {
         if (viewer == null) {
             return;
         }
-        Schedulers.runGlobalLater(this, () -> refreshTabView(viewer), Math.max(0L, delayTicks));
+        Schedulers.runForLater(this, viewer, () -> {
+            if (viewer.isOnline()) {
+                refreshTabView(viewer);
+            }
+        }, Math.max(0L, delayTicks));
     }
 
     public void refreshAllTabListNames() {
@@ -457,12 +477,24 @@ public final class AddHeads extends JavaPlugin {
 
     public void restoreAllTabListNames() {
         for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
+            if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
+                if (isEnabled()) {
+                    Schedulers.runFor(this, player, () -> restoreTabListName(player));
+                }
+                continue;
+            }
             restoreTabListName(player);
         }
     }
 
     public void restoreTabListName(org.bukkit.entity.Player player) {
         if (player == null) {
+            return;
+        }
+        if (Schedulers.isRegionized() && !Schedulers.isOwnedByCurrentRegion(player)) {
+            if (isEnabled()) {
+                Schedulers.runFor(this, player, () -> restoreTabListName(player));
+            }
             return;
         }
         if (tabApiBridge != null && tabApiBridge.isManagingTabFormatting()) {
@@ -475,6 +507,10 @@ public final class AddHeads extends JavaPlugin {
         player.playerListName(base);
         tabRenderedNames.remove(player.getUniqueId());
         clearStoredTabRenderedName(player);
+    }
+
+    Component getKnownTabBaseName(UUID playerId) {
+        return playerId == null ? null : tabBaseNames.get(playerId);
     }
 
     public boolean shouldRenderTabHeadFor(java.util.UUID viewerId) {
