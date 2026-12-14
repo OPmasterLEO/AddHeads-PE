@@ -107,12 +107,7 @@ public final class AddHeadsApiProvider implements AddHeadsProvider {
                 SkinTexture texture = getSkinTexture(playerId, playerName);
                 yield texture != null && texture.signature() != null ? texture.signature() : "";
             }
-            case TEXTURE_HASH -> {
-                String tag = Utils.buildTabTexture(plugin.getSkinService(), playerId, playerName);
-                yield tag.startsWith("<head:texture:") && tag.endsWith(">")
-                        ? tag.substring("<head:texture:".length(), tag.length() - 1)
-                        : "";
-            }
+            case TEXTURE_HASH -> Utils.buildTabTextureHash(plugin.getSkinService(), playerId, playerName);
             case SIGNED_TEXTURE -> Utils.buildSignedTextureValue(plugin.getSkinService(), playerId, playerName);
             case SEPARATOR -> getSeparatorText(resolved);
             case SKIN_READY -> isSkinReady(playerId, playerName) ? "true" : "false";

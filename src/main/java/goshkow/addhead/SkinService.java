@@ -38,6 +38,7 @@ public final class SkinService {
 
     private final AddHeads plugin;
     private final ConcurrentMap<UUID, Utils.TextureData> cache = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Utils.TextureData> cacheByName = new ConcurrentHashMap<>();
     private final Set<UUID> pendingMojangLookups = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingPaperLookups = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean refreshCycleRunning = new AtomicBoolean(false);
@@ -82,6 +83,7 @@ public final class SkinService {
 
     public void clear() {
         cache.clear();
+        cacheByName.clear();
     }
 
     public void invalidate(UUID playerId) {
@@ -104,13 +106,10 @@ public final class SkinService {
     private void refreshNow(UUID playerId, String playerName) {
         Utils.TextureData data = resolveTexture(playerId, playerName);
         if (data == null) {
-            if (cache.remove(playerId) != null) {
-                notifyTabProfileUpdated(playerId);
-            }
             triggerPaperProfileLookup(playerId, playerName);
             triggerMojangLookup(playerId, playerName);
         } else {
-            Utils.TextureData existing = cache.put(playerId, data);
+            Utils.TextureData existing = putCachedTexture(playerId, playerName, data);
             if (!Objects.equals(existing, data)) {
                 notifySkinResolved(playerId, playerName, data);
                 notifyTabProfileUpdated(playerId);
@@ -145,20 +144,46 @@ public final class SkinService {
     }
 
     public Utils.TextureData getTexture(UUID playerId, String playerName) {
-        if (playerId == null) {
+        if (playerId == null && (playerName == null || playerName.isBlank())) {
             return null;
         }
-        Utils.TextureData cached = cache.get(playerId);
-        if (cached != null) {
-            return cached;
+        if (playerId != null) {
+            Utils.TextureData cached = cache.get(playerId);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        if (playerName != null && !playerName.isBlank()) {
+            Utils.TextureData byName = cacheByName.get(playerName.toLowerCase(java.util.Locale.ROOT));
+            if (byName != null) {
+                if (playerId != null) {
+                    cache.putIfAbsent(playerId, byName);
+                }
+                return byName;
+            }
+        }
+        if (playerId != null) {
+            Utils.TextureData live = toTextureData(getOnlinePlayerProperties(playerId));
+            if (live != null) {
+                putCachedTexture(playerId, playerName, live);
+                return live;
+            }
         }
 
-        // Cold cache: resolving here would block the calling ticking thread
-        // (the server thread on Paper, a region thread on Folia) on
-        // SkinsRestorer/Mojang HTTPS lookups. Renderers fall back to a
-        // name-based lookup while the cache is warmed asynchronously.
-        Schedulers.runAsync(plugin, () -> refreshNow(playerId, playerName));
+        if (playerId != null) {
+            Schedulers.runAsync(plugin, () -> refreshNow(playerId, playerName));
+        }
         return null;
+    }
+
+    private Utils.TextureData putCachedTexture(UUID playerId, String playerName, Utils.TextureData data) {
+        if (data == null) {
+            return null;
+        }
+        if (playerName != null && !playerName.isBlank()) {
+            cacheByName.put(playerName.toLowerCase(java.util.Locale.ROOT), data);
+        }
+        return playerId != null ? cache.put(playerId, data) : null;
     }
 
     private Utils.TextureData resolveTexture(UUID playerId, String playerName) {
@@ -192,7 +217,7 @@ public final class SkinService {
                 if (stopped || textureData == null || textureData.value() == null || textureData.value().isBlank()) {
                     return;
                 }
-                Utils.TextureData existing = cache.put(playerId, textureData);
+                Utils.TextureData existing = putCachedTexture(playerId, playerName, textureData);
                 if (!Objects.equals(existing, textureData)) {
                     notifySkinResolved(playerId, playerName, textureData);
                 }
@@ -204,7 +229,8 @@ public final class SkinService {
     }
 
     private void triggerPaperProfileLookup(UUID playerId, String playerName) {
-        if (stopped || playerId == null || playerName == null || playerName.isBlank()) {
+        if (stopped || playerId == null || playerName == null || playerName.isBlank()
+                || Utils.isOfflineUuid(playerId, playerName)) {
             return;
         }
         if (!pendingPaperLookups.add(playerId)) {
@@ -229,7 +255,7 @@ public final class SkinService {
                         return;
                     }
 
-                    Utils.TextureData existing = cache.put(playerId, textureData);
+                    Utils.TextureData existing = putCachedTexture(playerId, playerName, textureData);
                     if (!Objects.equals(existing, textureData)) {
                         notifySkinResolved(playerId, playerName, textureData);
                     }

@@ -36,6 +36,8 @@ public final class Utils {
     private static final String HEAD_SEPARATOR = "\u200C";
     private static final Pattern TEXTURE_URL_PATTERN =
             Pattern.compile("https?://textures\\.minecraft\\.net/texture/([A-Za-z0-9]+)");
+    private static final Pattern PROFILE_ID_PATTERN =
+            Pattern.compile("\"profileId\"\\s*:\\s*\"([0-9a-fA-F]{32}|[0-9a-fA-F-]{36})\"");
 
     private Utils() {
     }
@@ -97,11 +99,12 @@ public final class Utils {
                 .name(resolvedName)
                 .hat(true);
 
-        if (playerId != null) {
-            builder.id(playerId);
+        TextureData textureData = getCurrentTextureData(skinService, playerId, resolvedName);
+        UUID effectiveId = resolveHeadProfileId(playerId, resolvedName, textureData);
+        if (effectiveId != null) {
+            builder.id(effectiveId);
         }
 
-        TextureData textureData = getCurrentTextureData(skinService, playerId, resolvedName);
         if (textureData != null) {
             applyResolvedProperties(builder, List.of(
                     new ResolvedProperty("textures", textureData.value, textureData.signature)
@@ -126,11 +129,20 @@ public final class Utils {
                 .name(resolvedName)
                 .hat(true);
 
-        if (playerId != null) {
-            builder.id(playerId);
+        Collection<ResolvedProperty> properties = resolveSkinProperties(playerId, resolvedName);
+        TextureData resolvedTexture = null;
+        for (ResolvedProperty property : properties) {
+            if ("textures".equals(property.name) && property.value != null && !property.value.isBlank()) {
+                resolvedTexture = new TextureData(property.value, property.signature);
+                break;
+            }
         }
 
-        Collection<ResolvedProperty> properties = resolveSkinProperties(playerId, resolvedName);
+        UUID effectiveId = resolveHeadProfileId(playerId, resolvedName, resolvedTexture);
+        if (effectiveId != null) {
+            builder.id(effectiveId);
+        }
+
         if (!properties.isEmpty()) {
             applyResolvedProperties(builder, properties);
         }
@@ -188,16 +200,16 @@ public final class Utils {
     }
 
     public static String buildTabId(UUID playerId) {
-        return playerId == null ? "" : "<head:id:" + playerId + ">";
+        return playerId == null ? "" : "<head:" + playerId + ">";
     }
 
     public static String buildTabName(String playerName) {
-        return playerName == null || playerName.isBlank() ? "" : "<head:name:" + playerName + ">";
+        return playerName == null || playerName.isBlank() ? "" : "<head:" + playerName + ">";
     }
 
     public static String buildTabTexture(SkinService skinService, UUID playerId, String playerName) {
         String hash = buildTabTextureHash(skinService, playerId, playerName);
-        return hash.isBlank() ? "" : "<head:texture:" + hash + ">";
+        return hash.isBlank() ? "" : "<head_texture:" + hash + ">";
     }
 
     /**
@@ -237,13 +249,43 @@ public final class Utils {
         if (textureHash != null && !textureHash.isBlank()) {
             return "<head_texture:" + textureHash + ">";
         }
+        boolean validName = playerName != null && !playerName.isBlank() && playerName.length() <= 16;
+        if (playerId != null && !isOfflineUuid(playerId, playerName)) {
+            return "<head:" + playerId + ">";
+        }
+        if (validName) {
+            return "<head:" + playerName + ">";
+        }
         if (playerId != null) {
             return "<head:" + playerId + ">";
         }
-        if (playerName != null && !playerName.isBlank() && playerName.length() <= 16) {
-            return "<head:" + playerName + ">";
-        }
         return "";
+    }
+
+    public static boolean isOfflineUuid(UUID playerId, String playerName) {
+        if (playerId == null) {
+            return false;
+        }
+        if (playerId.version() == 3) {
+            return true;
+        }
+        if (playerName != null && !playerName.isBlank()) {
+            UUID offline = UUID.nameUUIDFromBytes(("OfflinePlayer:" + playerName).getBytes(StandardCharsets.UTF_8));
+            return offline.equals(playerId);
+        }
+        return false;
+    }
+
+    private static UUID resolveHeadProfileId(UUID playerId, String playerName, TextureData textureData) {
+        if (textureData != null && textureData.profileId() != null) {
+            if (playerId == null || isOfflineUuid(playerId, playerName)) {
+                return textureData.profileId();
+            }
+        }
+        if (playerId != null && !isOfflineUuid(playerId, playerName)) {
+            return playerId;
+        }
+        return null;
     }
 
     public static String buildSignedTextureValue(SkinService skinService, UUID playerId, String playerName) {
@@ -451,12 +493,38 @@ public final class Utils {
         }
     }
 
+    private static UUID extractProfileId(String textureValue) {
+        if (textureValue == null || textureValue.isBlank()) {
+            return null;
+        }
+        try {
+            String decoded = new String(Base64.getDecoder().decode(textureValue), StandardCharsets.UTF_8);
+            Matcher matcher = PROFILE_ID_PATTERN.matcher(decoded);
+            if (!matcher.find()) {
+                return null;
+            }
+            String raw = matcher.group(1);
+            if (raw.length() == 32) {
+                raw = raw.substring(0, 8) + "-" + raw.substring(8, 12) + "-"
+                        + raw.substring(12, 16) + "-" + raw.substring(16, 20) + "-"
+                        + raw.substring(20);
+            }
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     private record ResolvedProperty(String name, String value, String signature) {
     }
 
-    public record TextureData(String value, String signature, String textureHash) {
+    public record TextureData(String value, String signature, String textureHash, UUID profileId) {
         public TextureData(String value, String signature) {
-            this(value, signature, extractTextureHash(value));
+            this(value, signature, extractTextureHash(value), extractProfileId(value));
+        }
+
+        public TextureData(String value, String signature, String textureHash) {
+            this(value, signature, textureHash, extractProfileId(value));
         }
     }
 }

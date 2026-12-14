@@ -4,10 +4,12 @@ import goshkow.addhead.api.HeadFormat;
 import goshkow.addhead.api.HeadRenderOptions;
 import goshkow.addhead.api.HeadRenderTarget;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
+import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * PlaceholderAPI bridge for AddHeads.
@@ -63,38 +65,39 @@ public final class HeadPlaceholderExpansion extends PlaceholderExpansion {
         }
 
         Player player = offlinePlayer.getPlayer();
+        if (player == null && offlinePlayer.getName() != null && !offlinePlayer.getName().isBlank()) {
+            player = Bukkit.getPlayerExact(offlinePlayer.getName());
+        }
+        UUID playerId = player != null ? player.getUniqueId() : offlinePlayer.getUniqueId();
+        String playerName = player != null ? player.getName() : offlinePlayer.getName();
+
         if (identifier.equals("head")) {
-            if (player == null) {
+            if (player == null && (playerName == null || playerName.isBlank())) {
                 return "";
             }
             return plugin.getApiProvider().getFormattedHead(
-                    player.getUniqueId(),
-                    player.getName(),
+                    playerId,
+                    playerName,
                     HeadFormat.JSON_COMPONENT,
                     plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.CHAT)
             );
         }
 
         if (identifier.equals("tab")) {
-            if (!plugin.shouldRenderTabHeadFor(offlinePlayer.getUniqueId())) {
+            if (!plugin.shouldRenderTabHeadFor(playerId)) {
                 return "";
             }
-            String signedTag = plugin.getApiProvider().getFormattedHead(
-                    offlinePlayer.getUniqueId(),
-                    offlinePlayer.getName(),
-                    HeadFormat.SIGNED_TAG,
-                    plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.TAB)
-            );
-            if (signedTag.isBlank()) {
+            String headMarkup = plugin.getApiProvider().getTabHeadMarkup(playerId, playerName);
+            if (headMarkup.isBlank()) {
                 return "";
             }
-            return signedTag + plugin.getApiProvider().getSeparatorText(plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.TAB));
+            return headMarkup + plugin.getApiProvider().getSeparatorText(plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.TAB));
         }
 
         if (identifier.equals("texture_value")) {
             return plugin.getApiProvider().getFormattedHead(
-                    offlinePlayer.getUniqueId(),
-                    offlinePlayer.getName(),
+                    playerId,
+                    playerName,
                     HeadFormat.TEXTURE_VALUE,
                     plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.CUSTOM)
             );
@@ -102,8 +105,8 @@ public final class HeadPlaceholderExpansion extends PlaceholderExpansion {
 
         if (identifier.equals("texture_signature")) {
             return plugin.getApiProvider().getFormattedHead(
-                    offlinePlayer.getUniqueId(),
-                    offlinePlayer.getName(),
+                    playerId,
+                    playerName,
                     HeadFormat.TEXTURE_SIGNATURE,
                     plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.CUSTOM)
             );
@@ -111,51 +114,51 @@ public final class HeadPlaceholderExpansion extends PlaceholderExpansion {
 
         if (identifier.equals("texture_hash")) {
             return plugin.getApiProvider().getFormattedHead(
-                    offlinePlayer.getUniqueId(),
-                    offlinePlayer.getName(),
+                    playerId,
+                    playerName,
                     HeadFormat.TEXTURE_HASH,
                     plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.CUSTOM)
             );
         }
 
         if (identifier.equals("tab_visible")) {
-            return plugin.shouldRenderTabHeadFor(offlinePlayer.getUniqueId()) ? "true" : "false";
+            return plugin.shouldRenderTabHeadFor(playerId) ? "true" : "false";
         }
 
         if (identifier.equals("skin_ready")) {
             return plugin.getApiProvider().getFormattedHead(
-                    offlinePlayer.getUniqueId(),
-                    offlinePlayer.getName(),
+                    playerId,
+                    playerName,
                     HeadFormat.SKIN_READY,
                     plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.CUSTOM)
             );
         }
 
         if (identifier.startsWith("format_")) {
-            return formatPlaceholder(offlinePlayer, identifier.substring("format_".length()), HeadRenderTarget.CUSTOM);
+            return formatPlaceholder(playerId, playerName, identifier.substring("format_".length()), HeadRenderTarget.CUSTOM);
         }
 
         if (identifier.startsWith("chat_")) {
-            return formatPlaceholder(offlinePlayer, identifier.substring("chat_".length()), HeadRenderTarget.CHAT);
+            return formatPlaceholder(playerId, playerName, identifier.substring("chat_".length()), HeadRenderTarget.CHAT);
         }
 
         if (identifier.startsWith("tab_")) {
-            if (!plugin.shouldRenderTabHeadFor(offlinePlayer.getUniqueId())) {
+            if (!plugin.shouldRenderTabHeadFor(playerId)) {
                 return "";
             }
-            return formatPlaceholder(offlinePlayer, identifier.substring("tab_".length()), HeadRenderTarget.TAB);
+            return formatPlaceholder(playerId, playerName, identifier.substring("tab_".length()), HeadRenderTarget.TAB);
         }
 
         return null;
     }
 
-    private String formatPlaceholder(OfflinePlayer player, String formatKey, HeadRenderTarget target) {
+    private String formatPlaceholder(UUID playerId, String playerName, String formatKey, HeadRenderTarget target) {
         Optional<HeadFormat> format = HeadFormat.fromKey(formatKey);
         if (format.isEmpty()) {
             return null;
         }
 
         HeadRenderOptions options = plugin.getApiProvider().getDefaultOptions(target);
-        return plugin.getApiProvider().getFormattedHead(player.getUniqueId(), player.getName(), format.get(), options);
+        return plugin.getApiProvider().getFormattedHead(playerId, playerName, format.get(), options);
     }
 }
