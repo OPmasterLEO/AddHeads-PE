@@ -94,6 +94,14 @@ public final class HeadPlaceholderExpansion extends PlaceholderExpansion {
             return headMarkup + plugin.getApiProvider().getSeparatorText(plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.TAB));
         }
 
+        if (identifier.equals("sb")) {
+            String headMarkup = plugin.getApiProvider().getTabHeadMarkup(playerId, playerName);
+            if (headMarkup.isBlank()) {
+                return "";
+            }
+            return headMarkup + plugin.getApiProvider().getSeparatorText(plugin.getApiProvider().getDefaultOptions(HeadRenderTarget.TAB));
+        }
+
         if (identifier.equals("texture_value")) {
             return plugin.getApiProvider().getFormattedHead(
                     playerId,

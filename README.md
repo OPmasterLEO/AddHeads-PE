@@ -28,21 +28,23 @@ AddHeads also exposes a public API and PlaceholderAPI outputs so other plugins c
 - automatic config and language key backfill
 - per-player toggles for chat and player-list heads
 - update checks from GitHub and Modrinth
-- Folia support through region-aware scheduling
+- Folia and CanvasMC support through region-aware scheduling
 
 ### Requirements
 
-- Paper / Purpur / Folia `1.21.11+`
-- Java `21`
+- Paper / Purpur / Folia / CanvasMC `26.1+`
+- Java `25`
 
 Optional:
 
+- PacketEvents (viewer-based tab head rendering)
 - PlaceholderAPI
 - SkinsRestorer
+- TAB
 
 ### Installation
 
-1. Build or download `AddHeads-1.3.0.jar`.
+1. Build (`./gradlew build`) or download `AddHeads-1.3.0.jar`.
 2. Place it into your server `plugins/` folder.
 3. Start or restart the server.
 4. Edit `config.yml` and `languages/*.yml` if needed.
@@ -51,6 +53,7 @@ Optional:
 ### Commands
 
 ```txt
+/hd toggle
 /hd togglechat
 /hd toggletab
 /hd settings
@@ -62,6 +65,7 @@ Optional:
 ### Permissions
 
 ```txt
+addhead.toggle
 addhead.togglechat
 addhead.toggletab
 addhead.settings
@@ -69,6 +73,7 @@ addhead.reload
 addhead.premium
 ```
 
+- `addhead.toggle` allows toggling both your own chat and player-list heads.
 - `addhead.togglechat` allows toggling your own chat heads.
 - `addhead.toggletab` allows toggling your own player-list heads.
 - `addhead.settings` allows opening the settings GUI.
@@ -87,6 +92,7 @@ Key options:
 - `cache-refresh-interval-seconds`
 - `formatting.chat-head-spacing`
 - `formatting.chat-head-shadow`
+- `formatting.console-chat-head`
 - `formatting.tab-head-spacing`
 - `formatting.tab-head-shadow`
 - `language.file`
@@ -135,6 +141,7 @@ Core placeholders:
 
 - `%addhead_head%`
 - `%addhead_tab%`
+- `%addhead_sb%` (same as `%addhead_tab%`, but always shown even when chat/tab heads are disabled)
 - `%addhead_texture_value%`
 - `%addhead_texture_signature%`
 - `%addhead_texture_hash%`
@@ -215,21 +222,23 @@ AddHeads не перехватывает форматирование чата �
 - автоматическое добавление недостающих ключей в конфиг и языковые файлы
 - персональные переключатели для чата и списка игроков
 - проверка обновлений через GitHub и Modrinth
-- поддержка Folia через регион-осведомлённое планирование
+- поддержка Folia и CanvasMC через регион-осведомлённое планирование
 
 ### Требования
 
-- Paper / Purpur / Folia `1.21.11+`
-- Java `21`
+- Paper / Purpur / Folia / CanvasMC `26.1+`
+- Java `25`
 
 Опционально:
 
+- PacketEvents (рендеринг голов в списке игроков для каждого зрителя отдельно)
 - PlaceholderAPI
 - SkinsRestorer
+- TAB
 
 ### Установка
 
-1. Соберите или скачайте `AddHeads-1.3.0.jar`.
+1. Соберите (`./gradlew build`) или скачайте `AddHeads-1.3.0.jar`.
 2. Положите его в папку `plugins/`.
 3. Запустите или перезапустите сервер.
 4. При необходимости отредактируйте `config.yml` и `languages/*.yml`.
@@ -238,6 +247,7 @@ AddHeads не перехватывает форматирование чата �
 ### Команды
 
 ```txt
+/hd toggle
 /hd togglechat
 /hd toggletab
 /hd settings
@@ -249,6 +259,7 @@ AddHeads не перехватывает форматирование чата �
 ### Права
 
 ```txt
+addhead.toggle
 addhead.togglechat
 addhead.toggletab
 addhead.settings
@@ -256,6 +267,7 @@ addhead.reload
 addhead.premium
 ```
 
+- `addhead.toggle` — переключение голов в чате и списке игроков для себя.
 - `addhead.togglechat` — переключение голов в чате для себя.
 - `addhead.toggletab` — переключение голов в списке игроков для себя.
 - `addhead.settings` — доступ к GUI настроек.
@@ -274,6 +286,7 @@ addhead.premium
 - `cache-refresh-interval-seconds`
 - `formatting.chat-head-spacing`
 - `formatting.chat-head-shadow`
+- `formatting.console-chat-head`
 - `formatting.tab-head-spacing`
 - `formatting.tab-head-shadow`
 - `language.file`
@@ -322,6 +335,7 @@ if (api != null) {
 
 - `%addhead_head%`
 - `%addhead_tab%`
+- `%addhead_sb%` (то же, что и `%addhead_tab%`, но отображается всегда, даже если головы в чате/табе выключены)
 - `%addhead_texture_value%`
 - `%addhead_texture_signature%`
 - `%addhead_texture_hash%`
